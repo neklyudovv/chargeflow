@@ -5,6 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import Customer, Organization
+from events.billing import monthly_revenue, subscription_event
 from invoices.application.services import InvoiceService
 from invoices.domain.models import InvoiceStatus
 from plans.models import Plan, PlanStatus
@@ -80,6 +81,8 @@ class SubscriptionService:
             plan=plan,
             status=SubscriptionStatus.TRIAL if has_trial else SubscriptionStatus.ACTIVE,
             idempotency_key=idempotency_key,
+            recognized_mrr=None if has_trial else monthly_revenue(plan),
+            mrr_currency=None if has_trial else plan.currency,
             billing_anchor_day=now.day,
             current_period_start=now,
             current_period_end=(
@@ -89,6 +92,7 @@ class SubscriptionService:
             ),
         )
 
+        subscription_event(subscription, "subscription.created", "none" if has_trial else "new")
         InvoiceService.generate_for_subscription(subscription)
         return subscription
 
@@ -119,8 +123,14 @@ class SubscriptionService:
         subscription.current_period_start = start
         subscription.billing_anchor_day = start.day
         subscription.current_period_end = SubscriptionService._compute_period_end(start, subscription.plan, start.day)
-        subscription.save(update_fields=["current_period_start", "current_period_end", "billing_anchor_day", "updated_at"])
+        subscription.recognized_mrr = monthly_revenue(subscription.plan)
+        subscription.mrr_currency = subscription.plan.currency
+        subscription.save(update_fields=[
+            "current_period_start", "current_period_end", "billing_anchor_day",
+            "recognized_mrr", "mrr_currency", "updated_at",
+        ])
 
+        subscription_event(subscription, "subscription.activated", "new")
         InvoiceService.generate_for_subscription(subscription)
 
     @staticmethod
@@ -130,6 +140,7 @@ class SubscriptionService:
         if subscription.status != SubscriptionStatus.ACTIVE:
             return
         subscription.transition_to(SubscriptionStatus.OVERDUE)
+        subscription_event(subscription, "subscription.overdue")
 
     @staticmethod
     @transaction.atomic
@@ -148,6 +159,8 @@ class SubscriptionService:
             # unreachable under a real lock; without one (sqlite) the newer state wins
             return
 
+        subscription_event(subscription, "subscription.activated", "reactivation")
+
     @staticmethod
     @transaction.atomic
     def cancel(
@@ -155,9 +168,12 @@ class SubscriptionService:
         reason: str = CancellationReason.VOLUNTARY,
     ) -> None:
         subscription = Subscription.objects.select_for_update().get(pk=subscription.pk)
+        movement = "none" if subscription.status == SubscriptionStatus.TRIAL else "churn"
         subscription.transition_to(SubscriptionStatus.CANCELED)
         subscription.canceled_reason = reason
         subscription.save(update_fields=["canceled_reason", "updated_at"])
+        subscription_event(subscription, "subscription.canceled", movement,
+                           canceled_reason=reason, canceled_at=subscription.canceled_at.isoformat())
         InvoiceService.cancel_open_for_subscription(subscription)
 
     @staticmethod
@@ -180,4 +196,5 @@ class SubscriptionService:
         subscription.current_period_end = SubscriptionService._compute_period_end(start, subscription.plan, anchor_day)
         subscription.save(update_fields=["current_period_start", "current_period_end", "billing_anchor_day", "updated_at"])
 
+        subscription_event(subscription, "subscription.renewed")
         InvoiceService.generate_for_subscription(subscription)

@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'subscriptions',
     'invoices',
     'payments',
+    'events',
 ]
 
 MIDDLEWARE = [

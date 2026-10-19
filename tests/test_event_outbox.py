@@ -25,11 +25,9 @@ from subscriptions.application.services import SubscriptionService
 from subscriptions.models import Subscription
 
 
-@pytest.fixture(autouse=True)
-def validate_billing_events(request):
+@pytest.fixture
+def validate_billing_events(db):
     yield
-    if "customer" not in request.fixturenames:
-        return
     path = Path(__file__).resolve().parents[1] / "contracts" / "events.v1.schema.json"
     validator = Draft202012Validator(json.loads(path.read_text()))
     for row in OutboxMessage.objects.all():
@@ -65,6 +63,7 @@ def test_billing_and_events_roll_back_together(customer, plan, django_capture_on
 @pytest.mark.parametrize(("interval", "mrr"), [
     ("day", "365.2500"), ("week", "52.1760"), ("month", "12"), ("year", "1"),
 ])
+@pytest.mark.usefixtures("validate_billing_events")
 def test_trial_conversion_and_churn(customer, plan, interval, mrr):
     plan.price = Decimal("12")
     plan.interval = interval
@@ -82,18 +81,26 @@ def test_trial_conversion_and_churn(customer, plan, interval, mrr):
     activated = payload("subscription.activated")
     assert Decimal(activated["mrr_delta"]) == Decimal(mrr)
     assert activated["movement_type"] == "new"
+    plan.price = Decimal("20")
+    plan.currency = "EUR"
+    plan.interval = "day"
+    plan.save()
     SubscriptionService.cancel(sub)
+    invoice = sub.invoices.get()
+    assert payload("invoice.canceled")["invoice_id"] == invoice.pk
     canceled = payload("subscription.canceled")
     assert Decimal(canceled["mrr_delta"]) == -Decimal(mrr)
+    assert canceled["currency"] == activated["currency"] == "USD"
     assert canceled["canceled_reason"] == "voluntary"
 
 
+@pytest.mark.usefixtures("validate_billing_events")
 def test_reissue_and_recovery_capture_prior_failure_once(customer, plan):
     sub = SubscriptionService.create(customer, plan)
     assert Decimal(payload("subscription.created")["mrr_delta"]) == Decimal(plan.price)
     invoice = sub.invoices.get()
     first, _ = PaymentService._prepare(invoice.pk)
-    PaymentService.settle(first, False, {"status": "declined"})
+    PaymentService.settle(first, False, {"status": "declined", "payment_method_token": "private"})
     PaymentService.settle(first, False, {"status": "declined"})
     assert payload("payment.failed")["provider_response"] == {"status": "declined"}
     assert payload("invoice.failed")["dunning_attempt"] == 0
@@ -111,6 +118,7 @@ def test_reissue_and_recovery_capture_prior_failure_once(customer, plan):
     assert set(OutboxMessage.objects.values_list("organization_id", flat=True)) == {customer.organization_id}
 
 
+@pytest.mark.usefixtures("validate_billing_events")
 def test_renewal_period_and_dunning_exhaustion(customer, plan):
     sub = SubscriptionService.create(customer, plan)
     due = timezone.now() - timedelta(hours=1)
