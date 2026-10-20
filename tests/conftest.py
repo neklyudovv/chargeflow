@@ -18,6 +18,7 @@ def _isolate_from_env():
         CELERY_TASK_ALWAYS_EAGER=True,
         CELERY_TASK_EAGER_PROPAGATES=True,
         CACHES=locmem,
+        REDIS_EVENTS_URL="",
         PAYMENT_FAILURE_RATE=0.0,
     ):
         yield
