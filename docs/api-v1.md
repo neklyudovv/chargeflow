@@ -33,3 +33,58 @@ python manage.py spectacular --validate --fail-on-warn --file openapi.yaml
 
 CI rejects schema drift. HTTP tests validate actual response bodies against the
 schema; they do not duplicate operation names and documentation text.
+
+## Billing event log
+
+`GET /api/v1/events/` lists committed events for the selected organization, newest
+first. A read-scoped service key or an organization member can read the log.
+Use `event_type` for an exact match and `created_after` and `created_before`
+for inclusive bounds on `occurred_at`. Follow the returned cursor URL to read
+the next page. For example, `GET /api/v1/events/?event_type=invoice.paid&page_size=10`
+returns up to ten paid invoices' events.
+
+Each result contains a stable UUID `event_id`, `event_type`, integer
+`schema_version`, `organization_id`, `occurred_at` and a JSON object `payload`.
+Money fields are decimal strings in the payload currency. The
+[v1 event contract](../contracts/events.v1.schema.json) defines the payload for each event.
+
+| Event | Meaning |
+|---|---|
+| `subscription.created` | Trial starts with zero MRR. Paid signup recognizes new MRR. |
+| `subscription.activated` | Trial conversion recognizes new MRR. Recovery from overdue restores active status with zero delta. |
+| `subscription.renewed` | Records the new billing period. |
+| `subscription.overdue` | Records the monthly revenue at risk. |
+| `subscription.canceled` | Records the cancellation reason and reverses recognized MRR. |
+| `invoice.issued`, `invoice.failed` | Include the zero-based dunning attempt. A reissue after the initial failure is attempt 1. |
+| `invoice.paid` | Includes the number of payment attempts made through settlement. |
+| `invoice.overdue` | Dunning exhausted its retries. |
+| `invoice.canceled` | Subscription cancellation closed this open invoice. |
+| `payment.succeeded` | Includes the amount and whether the invoice had previously failed. |
+| `payment.failed` | Includes the amount and a public provider response containing only the status `declined` or `failed`. |
+
+Paid signup or trial conversion fixes the subscription's MRR amount and currency.
+Daily prices are multiplied by 30.4375, weekly prices by 4.348 and annual prices
+divided by 12. The result is rounded to four decimal places. Later plan edits
+affect future invoices. Cancellation reverses the original recognized amount
+even after the opening event ages out of the log. Subscriptions already active
+when the outbox migration runs have no opening event and contribute zero churn
+delta. Historical revenue needs a separate opening balance for those subscriptions.
+
+### Redis delivery and retention
+
+Apply the Django migrations before enabling the relay. Leaving `REDIS_EVENTS_URL`
+empty keeps pending events in PostgreSQL and available in the API. To enable
+delivery, configure the application and workers with a dedicated Redis instance
+using AOF, `appendfsync everysec` and `maxmemory-policy noeviction`.
+
+A commit queues the relay and Celery beat also runs it every five seconds. Each
+worker locks up to 500 pending rows in ID order, skipping rows another worker
+has claimed. The relay pipelines `XADD chargeflow:events MAXLEN ~ 1000000`.
+Stream fields use the envelope names above. Decode the two integers and parse
+the JSON in `payload` to obtain the API representation.
+
+Consumers must deduplicate by `event_id`. If Redis accepts a write and the worker
+loses its reply or database transaction, a retry can deliver the same event with
+a new Redis stream ID. Parallel workers can deliver events out of order.
+Daily pruning removes rows published more than seven days ago. Pending rows
+stay available until delivery succeeds.

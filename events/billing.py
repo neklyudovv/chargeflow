@@ -15,9 +15,12 @@ def monthly_revenue(plan):
 
 def subscription_event(subscription, event_type, movement_type="none", **details):
     mrr = subscription.recognized_mrr or Decimal("0")
-    delta = {"new": mrr, "churn": -mrr}.get(movement_type, 0)
+    delta = {"new": mrr, "churn": -mrr}.get(movement_type, Decimal("0"))
     if event_type == "subscription.overdue":
-        details["at_risk_mrr"] = format(mrr if subscription.recognized_mrr is not None else monthly_revenue(subscription.plan), "f")
+        at_risk = subscription.recognized_mrr
+        if at_risk is None:
+            at_risk = monthly_revenue(subscription.plan)
+        details["at_risk_mrr"] = format(at_risk, "f")
     services.record_event(subscription.organization_id, event_type, {
         "subscription_id": subscription.pk,
         "customer_id": subscription.customer_id,

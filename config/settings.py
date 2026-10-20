@@ -246,6 +246,7 @@ SPECTACULAR_SETTINGS = {
         {"name": 'Subscriptions'},
         {"name": 'Invoices'},
         {"name": 'Payments'},
+        {"name": 'Events'},
         {"name": 'Provider webhooks'},
     ],
     "SWAGGER_UI_SETTINGS": {"deepLinking": True, "displayRequestDuration": True, "docExpansion": "list", "filter": True, "persistAuthorization": False},

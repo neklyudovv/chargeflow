@@ -12,7 +12,7 @@ from django.db import close_old_connections, transaction
 from django.test import override_settings
 from django.utils import timezone
 from jsonschema import Draft202012Validator
-from redis.exceptions import ConnectionError
+from redis.exceptions import ConnectionError, ResponseError
 from rest_framework.test import APIClient
 
 from accounts.models import ApiKey, Organization
@@ -229,6 +229,22 @@ def test_concurrent_relay_skips_claimed_row(organization, settings):
         pipe.xadd.assert_called_once()
     row.refresh_from_db()
     assert row.published_at is not None
+
+
+def test_partial_pipeline_acknowledges_only_successful_rows(organization, settings):
+    rows = [record_event(organization.pk, "invoice.paid", {}) for _ in range(2)]
+    settings.REDIS_EVENTS_URL = "redis://events"
+    with patch("redis.Redis.from_url") as connect:
+        pipe = connect.return_value.pipeline.return_value
+        pipe.execute.side_effect = [[b"123-0", ResponseError("write failed")], [b"124-0"]]
+        with pytest.raises(ResponseError):
+            publish_outbox()
+        for row in rows:
+            row.refresh_from_db()
+        assert rows[0].published_at is not None
+        assert rows[1].published_at is None
+        assert publish_outbox() == 1
+        assert pipe.xadd.call_args.args[1]["event_id"] == str(rows[1].event_id)
 
 
 def test_pruning_uses_publication_age(organization):

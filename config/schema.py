@@ -109,6 +109,14 @@ def contract_components(result, generator, request, public):
 
 EXAMPLE_TIME = "2030-01-15T12:00:00Z"
 RESPONSE_EXAMPLES = {
+    "EventResponse": {
+        "event_id": "c0fc16af-4fdb-400a-8fed-f0672c654e67",
+        "event_type": "payment.succeeded", "schema_version": 1,
+        "occurred_at": EXAMPLE_TIME, "organization_id": 1,
+        "payload": {"payment_attempt_id": 1, "invoice_id": 1, "subscription_id": 1,
+                    "plan_id": 1, "customer_id": 1, "status": "success", "amount": "19.99",
+                    "currency": "USD", "provider": "mock", "is_recovery": False},
+    },
     "HealthResponse": {"status": "ok"},
     "LoginResponse": {"token": "example-user-token"},
     "RegisterResponse": {"token": "example-user-token", "user": {"id": 1, "email": "owner@example.com"}},
