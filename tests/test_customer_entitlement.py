@@ -171,4 +171,3 @@ def test_concurrent_sibling_cancellations_emit_one_revocation(customer, clock):
     assert changes(customer) == [
         (snapshot("no_subscription"), access), (access, snapshot("canceled")),
     ]
-

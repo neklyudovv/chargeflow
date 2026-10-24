@@ -316,6 +316,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "events.tasks.prune_outbox",
         "schedule": crontab(hour=2, minute=45),
     },
+    "run-entitlement-boundaries": {
+        "task": "subscriptions.tasks.run_entitlement_boundaries",
+        "schedule": crontab(),
+    },
     "run-dunning-hourly": {
         "task": "invoices.tasks.run_dunning",
         "schedule": crontab(minute=0),

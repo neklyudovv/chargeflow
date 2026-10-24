@@ -5,13 +5,21 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.db import OperationalError, transaction
 from django.utils import timezone
 
+from subscriptions.application.entitlements import process_entitlement_boundary
 from subscriptions.application.services import SubscriptionService
 from subscriptions.domain.models import Subscription, SubscriptionStatus
+from subscriptions.models import EntitlementBoundary
 
 logger = getLogger(__name__)
 
 # Transient DB errors retry with backoff; logic errors surface instead of looping.
 RETRY = {"autoretry_for": (OperationalError,), "max_retries": 5, "retry_backoff": True}
+
+
+@shared_task(**RETRY)
+def run_entitlement_boundaries():
+    due = EntitlementBoundary.objects.filter(next_at__lte=timezone.now()).values_list("customer_id", flat=True)
+    _run_batch(due.iterator(), process_entitlement_boundary, "process entitlement for", "customer")
 
 
 @shared_task(**RETRY)
@@ -38,18 +46,16 @@ def run_trial_activations():
     _run_batch(expired_ids, _activate_if_still_expired, "activate")
 
 
-def _run_batch(subscription_ids, handler, action):
-    # One bad subscription must not hold up the rest of the batch: the cycle is
-    # hourly, and every item rechecks its own preconditions, so skipping a
-    # failure here only defers that one subscription to the next cycle.
-    for subscription_id in subscription_ids:
+def _run_batch(ids, handler, action, resource="subscription"):
+    # each item rechecks its eligibility on the next sweep
+    for pk in ids:
         try:
-            handler(subscription_id)
+            handler(pk)
         except (OperationalError, SoftTimeLimitExceeded):
             # a db error is retried at task level, a soft time limit ends the batch
             raise
         except Exception:
-            logger.exception("Failed to %s subscription %s", action, subscription_id)
+            logger.exception("Failed to %s %s %s", action, resource, pk)
 
 
 @transaction.atomic
