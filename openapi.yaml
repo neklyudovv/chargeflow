@@ -1277,6 +1277,145 @@ paths:
                     message: You do not have permission to perform this action.
                     fields: {}
           description: Forbidden
+  /api/v1/customers/{id}/entitlement/:
+    get:
+      operationId: getCustomerEntitlement
+      summary: Get current customer access
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this customer.
+        required: true
+      tags:
+      - Customers
+      security:
+      - tokenAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntitlementResponse'
+              examples:
+                Example:
+                  value:
+                    active: true
+                    until: '2030-01-15T12:00:00Z'
+                    reason: active
+          description: OK
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_found
+                    message: Resource not found.
+                    fields: {}
+          description: Not Found
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
   /api/v1/events/:
     get:
       operationId: listEvents
@@ -5853,6 +5992,22 @@ components:
       - provider_customer_id
       - provider_payment_method_id
       - updated_at
+    EntitlementResponse:
+      type: object
+      properties:
+        active:
+          type: boolean
+        until:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        reason:
+          $ref: '#/components/schemas/ReasonEnum'
+      required:
+      - active
+      - reason
+      - until
     ErrorCodeEnum:
       enum:
       - validation_error
@@ -6535,6 +6690,16 @@ components:
       enum:
       - active
       - archived
+      type: string
+    ReasonEnum:
+      enum:
+      - active
+      - trial
+      - overdue
+      - scheduled
+      - expired
+      - canceled
+      - no_subscription
       type: string
     RegisterRequest:
       type: object

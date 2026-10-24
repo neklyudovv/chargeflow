@@ -126,3 +126,6 @@ for that customer. A late trial activation can therefore produce an expiry
 effective at the old end followed by a grant effective at activation.
 GET evaluates the periods at read time, including while the worker is behind.
 On upgrade, existing subscriptions establish the baseline for future events.
+
+Subscription records are view-only in Django admin. Use billing actions for
+lifecycle changes so the entitlement notification commits with the change.
