@@ -121,6 +121,7 @@ RESPONSE_EXAMPLES = {
     "LoginResponse": {"token": "example-user-token"},
     "RegisterResponse": {"token": "example-user-token", "user": {"id": 1, "email": "owner@example.com"}},
     "OrganizationResponse": {"id": 1, "name": "Production", "created_at": EXAMPLE_TIME, "updated_at": EXAMPLE_TIME, "my_role": "owner"},
+    "EntitlementResponse": {"active": True, "until": EXAMPLE_TIME, "reason": "active"},
     "CustomerResponse": {"id": 1, "email": "customer@example.com", "name": "Example Customer", "provider_customer_id": "", "provider_payment_method_id": "", "created_at": EXAMPLE_TIME, "updated_at": EXAMPLE_TIME},
     "PlanResponse": {"id": 1, "name": "Pro", "description": "Monthly subscription", "price": "19.99", "currency": "USD", "status": "active", "interval": "month", "trial_period_days": 0, "created_at": EXAMPLE_TIME, "updated_at": EXAMPLE_TIME},
     "SubscriptionResponse": {"id": 1, "customer_id": 1, "plan_id": 1, "status": "active", "current_period_start": EXAMPLE_TIME, "current_period_end": "2030-02-15T12:00:00Z", "canceled_at": None, "canceled_reason": None, "created_at": EXAMPLE_TIME, "updated_at": EXAMPLE_TIME},

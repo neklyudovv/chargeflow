@@ -88,3 +88,28 @@ loses its reply or database transaction, a retry can deliver the same event with
 a new Redis stream ID. Parallel workers can deliver events out of order.
 Daily pruning removes rows published more than seven days ago. Pending rows
 stay available until delivery succeeds.
+
+## Customer entitlement
+
+`GET /api/v1/customers/{id}/entitlement/` returns the customer's current access
+in the selected project. Project members and read-scoped keys can call it.
+
+```json
+{"active": true, "until": "2026-12-01T12:00:00Z", "reason": "trial"}
+```
+
+Trial and active subscriptions grant access from the period start through the
+instant before the period end. The grant with the latest end supplies both
+`until` and `reason`. An active subscription wins a tie with a trial.
+Overdue and canceled subscriptions lose access immediately.
+
+When no period grants access, `active` is false and `until` is null. The first
+applicable reason in this table explains the result.
+
+| Reason | Condition |
+|---|---|
+| `overdue` | A subscription is overdue |
+| `scheduled` | A trial or active subscription starts in the future |
+| `expired` | A trial or active subscription has reached its period end |
+| `canceled` | Only canceled subscriptions remain |
+| `no_subscription` | The customer has no subscriptions |
