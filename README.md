@@ -172,9 +172,6 @@ project through `X-Organization-Id`. Service keys remain bound to their project.
 Registration creates a user; create an organization separately to obtain its
 initial API key.
 
-See the [API v1 integration and upgrade notes](docs/api-v1.md) for filters,
-replay behavior, error examples and the breaking changes from unversioned routes.
-
 ## Installation and Launch
 
 Python 3.12, PostgreSQL 16 and Redis 7 are supported. PostgreSQL is required in every environment; there is no SQLite fallback.
@@ -239,7 +236,13 @@ The old `db.sqlite3` file is not deleted or converted automatically. If it conta
 
 ## Outbound webhooks
 
-Projects can configure signed HTTPS event delivery, inspect safe delivery logs, and replay terminal work through the API. Delivery uses stable event and delivery IDs, bounded retries, a dedicated Celery queue, and future-only fanout from the transactional outbox. Receiver verification, operations, retention, privacy boundaries, and rollout guidance are documented in [docs/outbound-webhooks.md](docs/outbound-webhooks.md).
+Projects can configure signed HTTPS event delivery, inspect safe delivery logs, and replay terminal work through the API. Delivery uses stable event and delivery IDs, bounded retries, a dedicated Celery queue, and future-only fanout from the transactional outbox.
+
+Save the signing secret returned at endpoint creation. Verify the HMAC-SHA256 digest in `X-Webhook-Signature` over the timestamp, a dot, and the raw body. Compare in constant time, enforce a timestamp tolerance, and deduplicate on `X-Webhook-Id` before acknowledging with 2xx.
+
+Payloads contain billing IDs and billing facts. Pending snapshots are retained until resolved. Terminal deliveries and attempt logs are retained for seven days by default. Receivers manage their own retention.
+
+Apply migrations before starting the updated backend, billing worker, beat and dedicated `webhook_worker`. To roll back, export required webhook configuration and logs, stop the updated processes, then run `python manage.py migrate webhooks zero` followed by `python manage.py migrate events 0001` with the updated image. Restore the previous version after both commands succeed. Reversal drops webhook endpoints, secrets and delivery history.
 
 ## Project access and payment request isolation
 
