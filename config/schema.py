@@ -53,7 +53,7 @@ class PublicSchema(AutoSchema):
                 codes += [400, 415]
             if getattr(self.view, "organization_scoped", False) or getattr(self.view, "action", None) == "list":
                 codes += [400]
-            if getattr(self.view, "action", None) in ["retrieve", "partial_update", "destroy", "activate", "cancel", "renew"]:
+            if getattr(self.view, "action", None) in ["retrieve", "partial_update", "destroy", "activate", "cancel", "renew", "replay"]:
                 codes += [404]
             if self.view.throttle_classes:
                 codes += [429]
