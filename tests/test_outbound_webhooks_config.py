@@ -8,6 +8,7 @@ import yaml
 
 
 @pytest.mark.parametrize(("name", "value"), [
+    ("WEBHOOK_DNS_CONCURRENCY", "0"),
     ("WEBHOOK_MAX_ATTEMPTS", "0"),
     ("WEBHOOK_RETRY_DELAYS", "60,invalid"),
     ("WEBHOOK_IO_TIMEOUT_SECONDS", "31"),

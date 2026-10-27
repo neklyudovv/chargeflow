@@ -37,6 +37,7 @@ Disabling an endpoint prevents new claims and replay. A request already claimed 
 
 Configuration is environment-derived:
 
+- `WEBHOOK_DNS_CONCURRENCY` — outstanding resolver lookups per process, 1–64; default 8
 - `WEBHOOK_MAX_ATTEMPTS` — attempts in one delivery or replay cycle, 1–10
 - `WEBHOOK_RETRY_DELAYS` — comma-separated retry delays in seconds, one per retry
 - `WEBHOOK_IO_TIMEOUT_SECONDS` — per-operation network timeout, 1–30
@@ -45,13 +46,13 @@ Configuration is environment-derived:
 - `WEBHOOK_BATCH_SIZE` — maximum due rows scheduled per sweep, 1–500
 - `WEBHOOK_DELIVERY_RETENTION_DAYS` — terminal log retention, 1–365; default 7
 
-Pending and in-flight snapshots do not expire. Terminal deliveries and attempt logs are deleted after the configured retention period. The outbox retains events until fanout has been durably processed, so pruning cannot lose or recreate delivery work.
+Pending and in-flight snapshots do not expire. Terminal deliveries and attempt logs are deleted after the configured retention period. The outbox retains events until fanout has been durably processed and all linked delivery logs have been pruned, in addition to the existing seven-day publication-age gate. Pending delivery work can therefore extend outbox retention; pruning cannot lose or recreate it.
 
 ### Upgrade and rollback
 
-Apply migrations before starting the dedicated webhook worker and beat code. The event migration adds a nullable fanout marker and marks all existing outbox rows processed; this enforces the future-only rule during rollout. The population step has no data reverse because reliably distinguishing pre-upgrade rows later is impossible; reversing the migration removes the marker column. The following webhook migration creates only new tables.
+Apply migrations before starting any updated application process. Recreate the backend, billing worker and beat on the updated version, and start the dedicated webhook worker; Compose enforces migration completion before these services start. The event migration adds a nullable fanout marker and marks all existing outbox rows processed; this enforces the future-only rule during rollout. The population step has no data reverse because reliably distinguishing pre-upgrade rows later is impossible; reversing the migration removes the marker column. The following webhook migration creates only new tables.
 
-Before rolling back application code, stop beat and the dedicated webhook worker. Reversing the webhook migration removes endpoint and delivery data. Reversing the event migration then removes the fanout marker; export retained logs first if they are required. The billing worker remains independent and continues consuming `io,batch`.
+For rollback, stop updated processes and restore the previous application version before reversing migrations. Reversing the webhook migration removes endpoints, signing secrets and delivery logs; reversing the event migration removes the fanout marker. Export required configuration and logs first. Rollback cannot retract events already processed by recipients; billing records are preserved.
 
 ## Data and privacy boundary
 

@@ -9,10 +9,12 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 
-DNS_SLOTS = threading.BoundedSemaphore(8)
+DNS_SLOTS = threading.BoundedSemaphore(settings.WEBHOOK_DNS_CONCURRENCY)
 
 
 def resolve_destination(url, deadline=None):
+    maximum_deadline = time.monotonic() + settings.WEBHOOK_TOTAL_TIMEOUT_SECONDS
+    deadline = maximum_deadline if deadline is None else min(deadline, maximum_deadline)
     if not isinstance(url, str) or url != url.strip() or "\\" in url:
         raise ValueError("Invalid webhook URL")
     parsed = urlsplit(url)
@@ -26,10 +28,13 @@ def resolve_destination(url, deadline=None):
         hostname = parsed.hostname.encode("idna").decode("ascii")
     except (UnicodeError, ValueError):
         raise ValueError("Invalid webhook URL") from None
-    timeout = settings.WEBHOOK_TOTAL_TIMEOUT_SECONDS
-    if deadline is not None:
-        timeout = min(timeout, max(0, deadline - time.monotonic()))
-    if not DNS_SLOTS.acquire(timeout=timeout):
+    timeout = min(settings.WEBHOOK_TOTAL_TIMEOUT_SECONDS, max(0, deadline - time.monotonic()))
+    dns_slots = DNS_SLOTS
+    if not dns_slots.acquire(timeout=timeout):
+        raise TimeoutError("Webhook DNS resolution timed out")
+    timeout = deadline - time.monotonic()
+    if timeout <= 0:
+        dns_slots.release()
         raise TimeoutError("Webhook DNS resolution timed out")
     result = Queue(maxsize=1)
 
@@ -39,11 +44,11 @@ def resolve_destination(url, deadline=None):
         except Exception as exc:
             result.put(exc)
         finally:
-            DNS_SLOTS.release()
+            dns_slots.release()
 
     threading.Thread(target=resolve, daemon=True).start()
     try:
-        answers = result.get(timeout=timeout)
+        answers = result.get(timeout=max(0, deadline - time.monotonic()))
     except Empty:
         raise TimeoutError("Webhook DNS resolution timed out") from None
     if isinstance(answers, Exception):

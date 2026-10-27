@@ -322,6 +322,7 @@ CELERY_TASK_TIME_LIMIT = 900
 
 REDIS_EVENTS_URL = os.environ.get("REDIS_EVENTS_URL", "").strip()
 
+WEBHOOK_DNS_CONCURRENCY = ranged_int("WEBHOOK_DNS_CONCURRENCY", 8, 1, 64)
 WEBHOOK_MAX_ATTEMPTS = ranged_int("WEBHOOK_MAX_ATTEMPTS", 5, 1, 10)
 try:
     WEBHOOK_RETRY_DELAYS = tuple(int(value) for value in os.environ.get(

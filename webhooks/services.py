@@ -78,9 +78,15 @@ class WebhookReplayConflict(Exception):
     pass
 
 
+class WebhookReplayNotFound(Exception):
+    pass
+
+
 @transaction.atomic
 def replay_delivery(delivery_id):
-    delivery = WebhookDelivery.objects.select_for_update().select_related("endpoint").get(pk=delivery_id)
+    delivery = WebhookDelivery.objects.select_for_update().select_related("endpoint").filter(pk=delivery_id).first()
+    if delivery is None:
+        raise WebhookReplayNotFound
     if not delivery.endpoint.enabled or delivery.status not in (
         WebhookDelivery.Status.SUCCEEDED, WebhookDelivery.Status.FAILED,
     ):
@@ -94,6 +100,22 @@ def replay_delivery(delivery_id):
         "status", "cycle_attempts", "next_attempt_at", "completed_at", "last_status_code",
     ])
     return delivery
+
+
+def prune_expired_deliveries(cutoff):
+    deleted = 0
+    while True:
+        with transaction.atomic():
+            delivery_ids = list(
+                WebhookDelivery.objects.select_for_update().filter(
+                    status__in=[WebhookDelivery.Status.SUCCEEDED, WebhookDelivery.Status.FAILED],
+                    completed_at__lt=cutoff,
+                ).order_by("completed_at").values_list("pk", flat=True)[:settings.WEBHOOK_BATCH_SIZE]
+            )
+            if not delivery_ids:
+                return deleted
+            count, _ = WebhookDelivery.objects.filter(pk__in=delivery_ids).delete()
+            deleted += count
 
 
 def claim_delivery(delivery_id):
