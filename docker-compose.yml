@@ -85,7 +85,7 @@ services:
 
   notification_worker:
     <<: *app
-    command: ["celery", "-A", "config", "worker", "-Q", "notifications", "--hostname=notification@%h", "--loglevel=info"]
+    command: ["celery", "-A", "config", "worker", "-Q", "notifications", "--hostname=worker@%h", "--loglevel=info"]
     healthcheck:
       test: ["CMD", "python", "docker/healthcheck.py", "worker"]
       interval: 30s
