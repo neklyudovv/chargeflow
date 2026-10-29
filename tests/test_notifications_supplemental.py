@@ -11,7 +11,7 @@ from notifications.models import Notification
 from notifications.services import deliver, prepare_notifications
 
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture(autouse=True)

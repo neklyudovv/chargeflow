@@ -272,16 +272,19 @@ may already have accepted the message. This provides durable at-most-one
 automatic attempt, not exactly-once delivery; ambiguous mail can be lost.
 
 For rollout, apply migrations before starting the backend, beat and dedicated
-`notification_worker`. The migration marks existing outbox facts as processed,
-so enabling notifications does not send historical billing mail. Facts created
+`notification_worker`. Notification migration `0002` adds the per-message
+renewal period identity without changing billing rows. The outbox migration
+marks existing facts as processed, so enabling notifications does not send
+historical billing mail. Facts created
 while notifications are disabled are also skipped. Verify SMTP against a local
 test server before enabling production delivery.
 
 For reversal, first set `NOTIFICATIONS_ENABLED=False`, stop the updated
 processes and back up the database. Run `python manage.py migrate notifications
-zero`, then migrate `events` to `0002`, `invoices` to `0004` and `subscriptions`
-to `0006` with the updated image. These reversals remove notification logs and
-deduplication metadata but preserve billing rows. Restore the previous version
+zero` to remove both notification migrations, then migrate `events` to `0002`,
+`invoices` to `0004` and `subscriptions` to `0006` with the updated image. These
+reversals remove notification logs and deduplication metadata but preserve
+billing rows. Restore the previous version
 only after all reversals succeed.
 
 ## Project access and payment request isolation
