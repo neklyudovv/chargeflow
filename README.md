@@ -254,10 +254,15 @@ Notifications are disabled by default. To enable them, configure `SMTP_HOST`,
 appropriate without enabling both, and a timeout from 1 to 60 seconds, then set
 `NOTIFICATIONS_ENABLED=True`. Templates send payment-failed, update-card,
 renewal-soon and subscription-closed messages. They direct customers to the
-company's support and do not assume a payment portal exists.
+company's support and do not assume a payment portal exists. The first invoice
+failure sends payment-failed; the first failed retry sends update-card. Active
+subscriptions get one renewal reminder per period within three days of its end.
+Any committed cancellation sends subscription-closed.
 
 Preparation consumes committed outbox facts and re-reads the current billing
-rows and customer address before delivery. Notification rows contain only
+rows and customer address before delivery. Email contains the existing customer
+name and plan name; SMTP and mailbox copies follow the operator's and recipient's
+retention policies. Notification rows contain only
 organization, customer, invoice and subscription IDs, kind, status, counts and
 timestamps. They never retain addresses, names, rendered messages, provider
 responses or exception text. Terminal rows are kept for seven days; pending
@@ -265,8 +270,9 @@ work is retained. Deduplication markers remain on an invoice for its lifetime
 and on a subscription for its lifetime, including the last renewal period end,
 so pruning terminal logs or outbox rows cannot recreate mail.
 
-An SMTP claim commits before network I/O. A confirmed send is `sent`; a known
-backend rejection is `failed`. A timeout, backend exception or interrupted
+An SMTP claim commits before network I/O. A confirmed send is `sent`; a backend
+reporting zero messages sent is `failed`. All backend exceptions, including an
+explicit SMTP rejection, conservatively become `unknown`. A timeout or interrupted
 claim is `unknown` and is never retried automatically because the SMTP server
 may already have accepted the message. This provides durable at-most-one
 automatic attempt, not exactly-once delivery; ambiguous mail can be lost.
