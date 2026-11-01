@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 
 class Notification(models.Model):
@@ -23,6 +24,7 @@ class Notification(models.Model):
     kind = models.CharField(max_length=32, choices=Kind.choices)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     attempts = models.PositiveIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
     created_at = models.DateTimeField(auto_now_add=True)
     claimed_at = models.DateTimeField(null=True)
     completed_at = models.DateTimeField(null=True)
