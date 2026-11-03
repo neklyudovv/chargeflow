@@ -1,3 +1,5 @@
+{% autoescape off %}
 Hello {{ customer_name }},
 
 Your payment for {{ plan_name }} failed. Please contact the company's support for help.
+{% endautoescape %}
