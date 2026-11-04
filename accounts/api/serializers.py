@@ -44,6 +44,12 @@ class LoginResponse(serializers.Serializer):
     token = serializers.CharField()
 
 
+class AnalyticsTokenResponse(serializers.Serializer):
+    access_token = serializers.CharField()
+    token_type = serializers.CharField()
+    expires_in = serializers.IntegerField()
+
+
 class OrganizationResponse(serializers.ModelSerializer):
     my_role = serializers.SerializerMethodField()
 
