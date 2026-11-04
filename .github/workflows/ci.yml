@@ -8,7 +8,6 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-
     services:
       postgres:
         image: postgres:16
@@ -23,10 +22,10 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-
     env:
       DJANGO_SECRET_KEY: ci-insecure-test-key
       WEBHOOK_SECRET: ci-webhook-test-key
+      ANALYTICS_JWT_SECRET: synthetic-ci-analytics-signing-key-32-bytes
       DJANGO_DEBUG: "True"
       CELERY_TASK_ALWAYS_EAGER: "True"
       POSTGRES_DB: chargeflow
@@ -34,35 +33,28 @@ jobs:
       POSTGRES_PASSWORD: chargeflow
       POSTGRES_HOST: localhost
       POSTGRES_PORT: "5432"
-
     steps:
       - uses: actions/checkout@v4
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
-
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
-
       - name: Verify the committed API contract
         run: |
           python manage.py spectacular --validate --fail-on-warn --file openapi.yaml
           git diff --exit-code -- openapi.yaml
-
-      - name: Run tests with coverage
+      - name: Run backend tests with coverage
         run: pytest --cov --cov-report=term-missing --cov-fail-under=70
 
   e2e:
     runs-on: ubuntu-latest
-
     services:
       postgres:
         image: postgres:16
@@ -81,10 +73,10 @@ jobs:
         image: redis:7
         ports:
           - 6379:6379
-
     env:
       DJANGO_SECRET_KEY: ci-insecure-test-key
       WEBHOOK_SECRET: ci-webhook-test-key
+      ANALYTICS_JWT_SECRET: synthetic-ci-analytics-signing-key-32-bytes
       DJANGO_DEBUG: "False"
       POSTGRES_DB: chargeflow
       POSTGRES_USER: chargeflow
@@ -93,35 +85,93 @@ jobs:
       POSTGRES_PORT: "5432"
       CELERY_BROKER_URL: redis://localhost:6379/0
       REDIS_THROTTLE_URL: redis://localhost:6379/1
-
     steps:
       - uses: actions/checkout@v4
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
-
       - name: Migrate
         run: python manage.py migrate --noinput
-
       - name: Start worker
         run: celery -A config worker -Q io,batch --loglevel=info --concurrency=1 > worker.log 2>&1 &
-
       - name: Run the billing chain through the worker
         run: python scripts/e2e_chain.py
         env:
           PYTHONPATH: .
-
       - name: Worker log
         if: always()
         run: cat worker.log
+
+  analytics:
+    runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8
+        env:
+          CLICKHOUSE_DB: analytics
+          CLICKHOUSE_USER: analytics_writer
+          CLICKHOUSE_PASSWORD: synthetic-clickhouse-writer
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --user analytics_writer --password synthetic-clickhouse-writer --query 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+    env:
+      CLICKHOUSE_URL: http://127.0.0.1:8123
+      CLICKHOUSE_USERNAME: analytics_writer
+      CLICKHOUSE_PASSWORD: synthetic-clickhouse-writer
+      CLICKHOUSE_READ_USERNAME: analytics_writer
+      CLICKHOUSE_READ_PASSWORD: synthetic-clickhouse-writer
+      CLICKHOUSE_DATABASE: analytics
+      REDIS_EVENTS_URL: redis://127.0.0.1:6379/0
+      ANALYTICS_REDIS_URL: redis://127.0.0.1:6379/1
+      ANALYTICS_JWT_SECRET: synthetic-stage11-signing-key-with-32-bytes
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install analytics dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r analytics/requirements-dev.txt
+      - name: Enforce the service boundary
+        run: python scripts/check_analytics_boundary.py
+      - name: Run analytics tests
+        run: pytest -c /dev/null analytics/tests
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
 
   dependency-audit:
     runs-on: ubuntu-latest
@@ -132,9 +182,15 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: pip-audit -r requirements.txt
+      - run: pip-audit -r analytics/requirements.txt
 
   compose:
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: stage11
+      BACKEND_PORT: "8000"
+      DASHBOARD_PORT: "8080"
+      SMTP_FIXTURE_PORT: "8025"
     steps:
       - uses: actions/checkout@v4
       - name: Configure isolated stack
@@ -143,22 +199,69 @@ jobs:
           python - <<'PY'
           import secrets
           from pathlib import Path
-          p = Path('.env')
-          text = p.read_text()
-          for name in ('DJANGO_SECRET_KEY', 'WEBHOOK_SECRET', 'POSTGRES_PASSWORD'):
-              text = text.replace(name + '=\n', name + '=' + secrets.token_hex(32) + '\n')
-          p.write_text(text)
+
+          path = Path(".env")
+          values = {
+              "DJANGO_SECRET_KEY": secrets.token_hex(32),
+              "WEBHOOK_SECRET": secrets.token_hex(32),
+              "POSTGRES_PASSWORD": secrets.token_hex(32),
+              "ANALYTICS_JWT_SECRET": secrets.token_hex(32),
+              "CLICKHOUSE_USERNAME": "analytics_writer",
+              "CLICKHOUSE_PASSWORD": secrets.token_hex(32),
+              "CLICKHOUSE_READ_USERNAME": "analytics_read",
+              "CLICKHOUSE_READ_PASSWORD": secrets.token_hex(32),
+              "CLICKHOUSE_DATABASE": "analytics",
+              "REDIS_EVENTS_URL": "redis://redis_events:6379/0",
+              "ANALYTICS_REDIS_URL": "redis://redis:6379/2",
+              "NOTIFICATIONS_ENABLED": "True",
+              "SMTP_HOST": "mailpit",
+              "SMTP_PORT": "1025",
+              "SMTP_USE_TLS": "False",
+              "SMTP_USE_SSL": "False",
+              "DEFAULT_FROM_EMAIL": "billing@fixtures.invalid",
+          }
+          lines = []
+          seen = set()
+          for line in path.read_text().splitlines():
+              name = line.partition("=")[0]
+              if name in values:
+                  line = name + "=" + values[name]
+                  seen.add(name)
+              lines.append(line)
+          lines.extend(name + "=" + value for name, value in values.items() if name not in seen)
+          path.write_text("\n".join(lines) + "\n")
           PY
+          grep '^WEBHOOK_SECRET=' .env >> "$GITHUB_ENV"
+      - name: Validate Compose configuration
+        run: docker compose --profile ci config --quiet
       - name: Build and start
-        run: docker compose up --build --wait --wait-timeout 180
-      - name: Verify runtime and billing
+        run: docker compose --profile ci up --build --wait --wait-timeout 240
+      - name: Verify runtime and seed public journey
         run: |
           docker compose exec -T backend python -c "import os, importlib.util; assert os.getuid() != 0; assert importlib.util.find_spec('pytest') is None"
+          docker compose exec -T analytics-api python -c "import os, importlib.util; assert os.getuid() != 0; assert importlib.util.find_spec('pytest') is None"
           docker compose exec -T backend python scripts/e2e_chain.py
           docker compose exec -T backend python manage.py makemigrations --check --dry-run
+          python scripts/seed_compose.py --env-file "$RUNNER_TEMP/stage11-dashboard.env"
+          cat "$RUNNER_TEMP/stage11-dashboard.env" >> "$GITHUB_ENV"
+      - name: Verify analytics and loopback SMTP
+        run: python scripts/compose_smoke.py
+      - name: Run dashboard browser journey
+        working-directory: dashboard
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run test:e2e -- e2e/stage11.spec.ts
+      - name: Export dashboard image
+        run: docker image save stage11-dashboard | gzip > "$RUNNER_TEMP/stage11-dashboard-image.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage11-dashboard-image
+          path: ${{ runner.temp }}/stage11-dashboard-image.tar.gz
+          retention-days: 1
       - name: Logs
         if: always()
-        run: docker compose logs --no-color
+        run: docker compose --profile ci logs --no-color
       - name: Stop isolated stack
         if: always()
-        run: docker compose down --volumes
+        run: docker compose --profile ci down --volumes

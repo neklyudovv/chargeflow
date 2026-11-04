@@ -7,12 +7,13 @@
 ![Celery](https://img.shields.io/badge/Celery-5.5-37814A?logo=celery&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql&logoColor=white)
+![ClickHouse](https://img.shields.io/badge/ClickHouse-25.8-FFCC01?logo=clickhouse&logoColor=black)
 ![pytest](https://img.shields.io/badge/pytest-8.3-0A9EDC?logo=pytest&logoColor=white)
 
 ![CI](https://github.com/neklyudovv/chargeflow/actions/workflows/ci.yml/badge.svg)
 ![coverage](https://img.shields.io/badge/coverage-85%25-brightgreen)
 
-Chargeflow is a modular Django billing engine that manages the full subscription lifecycle - plans, subscriptions, invoices, and payments - where state changes are direct service calls in one transaction, and Celery handles the payment call and the schedule.
+Chargeflow is a self-hosted subscription billing engine. Its Django billing core manages plans, subscriptions, invoices and payments; an isolated FastAPI and ClickHouse service provides payment analytics; and the React dashboard serves both APIs through one origin.
 
 ## Table of Contents
 
@@ -34,10 +35,12 @@ Chargeflow is a modular Django billing engine that manages the full subscription
 * **drf-spectacular** - OpenAPI 3 schema and interactive Swagger / Redoc docs
 * **Pytest** (+ pytest-django, pytest-cov) - integration and unit testing
 * **Token & API-key auth** - user sessions and service-to-service access
+* **FastAPI + ClickHouse** - isolated analytics API and deduplicated read model
+* **React + Vite** - operator analytics dashboard
 
 ## Solution Overview
 
-Chargeflow models a real billing engine as a **modular monolith** - no microservices; domain apps call each other's services directly, and Celery runs the charge and the scheduled work:
+Chargeflow keeps billing as a **modular Django monolith**. Domain apps call each other's services directly and Celery runs external I/O and schedules. Analytics is a separate reporting service fed by committed billing facts:
 
 * Define **plans** with pricing and billing intervals (day / week / month / year)
 * Manage the **subscription lifecycle** through an explicit state machine
@@ -46,6 +49,7 @@ Chargeflow models a real billing engine as a **modular monolith** - no microserv
 * **Failed payments are retried automatically** by a scheduled Celery beat dunning job
 * **Synchronous core** - a state change and its consequences are direct service calls in one transaction under row locks; only the charge is handed to a Celery worker, after the commit
 * **Multi-tenant** by design - every request is scoped to an organization
+* **Analytics isolation** - the consumer and API do not import Django or read PostgreSQL
 
 ## Architecture Highlights
 
@@ -65,6 +69,8 @@ The Django apps have the following responsibilities.
 State changes are direct service calls inside one `@transaction.atomic` block, each row re-read under `select_for_update()`. Creating, activating or renewing a subscription generates its invoice in the same transaction; a charge result is applied by `PaymentService.settle` (attempt -> invoice -> subscription) and a cancellation closes the open invoices.
 
 Services write external billing events to the outbox in the transaction that changes the subscription, invoice or payment. The organization event log can show a committed change even while Redis is offline.
+
+Each v1 outbox event is archived in the same transaction as an immutable analytics fact. The relay publishes the original event identity to the dedicated `redis_events` stream. The analytics consumer inserts it idempotently into ClickHouse; all metric queries read deduplicated facts. Analytics outages never block billing transactions or the billing workers.
 
 ### 3. Background Jobs (Celery + Redis)
 
@@ -138,6 +144,12 @@ Every authenticated request resolves an organization (API key -> `X-Organization
 * `webhook_worker` - isolated outbound webhook worker
 * `notification_worker` - isolated customer email worker
 * `celery_beat` - scheduler
+* `redis_events` - persistent AOF Redis Stream with `noeviction`
+* `clickhouse` - analytics read model
+* `analytics-migrate` - one-shot ClickHouse schema migration
+* `analytics-consumer` - Redis Stream consumer
+* `analytics-api` - FastAPI on the internal port 8100
+* `dashboard` - unprivileged nginx on loopback port 8080
 
 ## API Endpoints
 
@@ -163,6 +175,7 @@ The public business API is versioned under `/api/v1/`.
 | Payments | `GET`, `POST /api/v1/payment-attempts/`; `GET /api/v1/payment-attempts/{id}/` |
 | Billing event log | `GET /api/v1/events/` |
 | Provider events | `POST /api/v1/webhooks/payments/` |
+| Analytics token | `POST /api/v1/analytics/token/` |
 
 Requests and responses use JSON. Lists return `{next, previous, results}` with
 opaque cursors; the default page size is 25, and `page_size` accepts 1–100.
@@ -186,20 +199,21 @@ cp .env.example .env
 python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Generate a separate value for each of `DJANGO_SECRET_KEY`, `WEBHOOK_SECRET` and `POSTGRES_PASSWORD` and fill them in `.env`. Empty secrets and known placeholders are rejected. Set `DJANGO_ALLOWED_HOSTS` for the deployment. `PAYMENT_FAILURE_RATE` controls the mock provider; it defaults to zero and Compose does not override it.
+Generate a separate value for each of `DJANGO_SECRET_KEY`, `WEBHOOK_SECRET`, `POSTGRES_PASSWORD`, `ANALYTICS_JWT_SECRET`, `CLICKHOUSE_PASSWORD` and `CLICKHOUSE_READ_PASSWORD`, and fill them in `.env`. The JWT secret must be at least 32 bytes. Keep `CLICKHOUSE_USERNAME` and `CLICKHOUSE_READ_USERNAME` distinct; only the writer may migrate or insert, while the API account is read-only with server-side time, scan and result limits. Empty secrets and known placeholders are rejected. Set `DJANGO_ALLOWED_HOSTS` for the deployment. `PAYMENT_FAILURE_RATE` controls the mock provider; it defaults to zero and Compose does not override it.
 
 ```bash
 docker compose up --build --wait
 ```
 
-The API and Swagger documentation are at `http://localhost:8000/api/docs/`. The migration service must finish successfully before backend, worker or beat starts. Health checks exercise the database and broker, plus HTTP, worker ping or the beat scheduler heartbeat. Run one beat instance. The image runs as an unprivileged user and contains only runtime dependencies.
+The dashboard is at `http://localhost:8080/`; the billing API and Swagger documentation are at `http://localhost:8000/api/docs/`. PostgreSQL and the Celery/cache Redis also have loopback-only bindings for local operator tools. ClickHouse and the event stream have no host port. Django migration must finish before the billing processes start, and ClickHouse migration must finish before the analytics API or consumer starts. Health checks exercise each datastore and long-running process. Run one beat instance. Application images run as unprivileged users and contain only runtime dependencies.
 
 For later schema updates, stop the application processes and rerun the one-shot service before restarting them:
 
 ```bash
-docker compose stop backend celery_worker webhook_worker notification_worker celery_beat
+docker compose stop dashboard analytics-api analytics-consumer backend celery_worker webhook_worker notification_worker celery_beat
 docker compose build
 docker compose run --rm migrate
+docker compose run --rm analytics-migrate
 docker compose up -d --build --wait
 ```
 
@@ -235,7 +249,85 @@ The old `db.sqlite3` file is not deleted or converted automatically. If it conta
 * [ ] Real payment provider integration (currently a mock provider)
 * [ ] Invoice PDF generation
 * [x] Email notifications
-* [ ] Reporting / analytics app
+* [x] Reporting and analytics dashboard
+
+## Analytics dashboard and API
+
+The dashboard accepts either a raw human token or a raw `cf_` API key. A human with several projects may also supply the organization ID; an API key is always bound to its own project and cannot impersonate a human or select another project. The dashboard keeps the original credential, the ten-minute analytics JWT and query results in memory only. It never writes them to URLs, browser storage or third-party services. Disconnecting cancels requests and clears the credential and cache.
+
+`POST /api/v1/analytics/token/` accepts no request body. It requires a current project membership or a non-revoked read/read-write project key and returns a short-lived HS256 token with signed `org_id`, `sub`, `role`, `aud=analytics`, `iat` and `exp` claims. The response is `Cache-Control: no-store`; the analytics API derives project scope only from the verified token. Revoking the source credential prevents refresh, while an already issued token remains valid for at most ten minutes.
+
+The dashboard proxies billing requests at `/api/v1` and analytics requests at `/analytics/v1`; clients do not need cross-origin access. Every analytics endpoint requires `currency`, or defaults the date window to the last 30 UTC days when both dates are omitted. `from` is inclusive, `to` is exclusive, ranges are at most 366 days, and currencies are uppercase three-letter codes. `interval` is `day`, `week` or `month`. `format=json` returns `{currency,from,to,data}`; `format=csv` downloads the same selected metric through authenticated headers. Unknown parameters, `org_id`, invalid ranges and lowercase currencies are rejected. The per-project request limit defaults to 60 per minute and fails closed if its Redis backend is unavailable.
+
+The nine analytics resources are:
+
+| Resource | Definition and units |
+|---|---|
+| `overview` | MRR, collected revenue and ARPU are decimal currency strings; active subscriptions count only `active`, trials count only `trial`; ARPU is MRR divided by distinct recurring customers; sparkline is as-of MRR and churn is the rolling 30-day fraction |
+| `revenue/timeseries` | `payment.succeeded` amount once per payment, never invoice and payment together; bucket amount and cumulative amount are decimal currency strings |
+| `mrr/movement` | normalized MRR deltas for new, churn and reactivation; expansion and contraction are not reported because plan changes do not exist |
+| `subscriptions/timeseries` | active, trial, overdue and canceled state at each bucket end, plus new and canceled counts in the bucket |
+| `subscriptions/funnel` | trial signup cohorts converted by their first paid activation before `to`; conversion rate is a fraction from 0 to 1 |
+| `churn` | lost recurring customers divided by opening recurring customers and lost MRR divided by opening MRR; a customer is lost only when its last recurring subscription is lost; voluntary and non-payment cancellations are separate; zero opening denominators return 0 |
+| `payments/health` | actual attempt successes/failures, daily success fraction, decline counts, attempts to successful invoice payment, recovered amount and recovered-invoice fraction, plus latest overdue MRR at risk |
+| `plans/breakdown` | collected revenue, live recurring subscribers and current MRR by plan |
+| `cohorts/retention` | subscription signup-month size and month-end retention; future or unobserved cells are null, and trials are not treated as paid |
+
+All rates are fractions from 0 to 1; the dashboard formats them as percentages. All monetary values are decimal strings, never binary floats. MRR normalizes day, week, month and year prices into a monthly amount. MRR and subscription state use facts before `from` to establish the opening state. Currency is always filtered before aggregation; no FX conversion or cross-currency sum is performed.
+
+### Retention, cutover and privacy
+
+PostgreSQL is the billing source of truth. `AnalyticsFact` is an immutable financial-ID ledger retained for the installation lifetime. It contains event identity, project, time, type/version and the billing payload needed for metrics, not customer names, email addresses, credentials or tokens. The operational outbox, terminal webhook attempts and terminal notification rows have their shorter documented retention and may be pruned without removing analytics facts. ClickHouse is a rebuildable read model; Redis Streams is durable transport, not permanent billing history.
+
+The additive upgrade seeds analytics facts from outbox rows still present at migration time. Events already pruned before this upgrade cannot be reconstructed, so analytics before the cutover can be incomplete. Chargeflow does not invent baseline events from mutable current totals. Record the cutover time and disclose that boundary when comparing historical reports.
+
+Backfill replays stored originals directly to the analytics stream, preserving event IDs and timestamps. It creates no outbox rows, billing transitions, customer email or business webhook delivery, and rerunning it is safe:
+
+```bash
+docker compose exec backend python manage.py emit_backfill --since 2026-01-01
+```
+
+The nightly reconciliation compares bounded per-project/per-day deduplicated ClickHouse counts and `payment.succeeded` sums with the ledger, reports drift without payloads or credentials, and re-emits only missing original events. Run it explicitly after an outage or before accepting a rebuilt read model:
+
+```bash
+docker compose exec backend python manage.py reconcile_analytics
+```
+
+### DLQ and rebuild operations
+
+The consumer acknowledges a stream entry only after a successful ClickHouse insert. It reclaims stale pending entries after 60 seconds. A malformed or unsupported message is moved after five deliveries to the bounded `chargeflow:events:dlq`; if writing the DLQ fails, the original remains pending. Inspect queue state without printing payload fields:
+
+```bash
+docker compose exec redis_events redis-cli XPENDING chargeflow:events analytics
+docker compose exec redis_events redis-cli XLEN chargeflow:events:dlq
+docker compose exec redis_events redis-cli XINFO GROUPS chargeflow:events
+```
+
+Inspect an individual DLQ envelope only in a controlled terminal with history and capture disabled. Replay only after correcting the cause. Copy the original envelope fields to `chargeflow:events` with a new Redis stream ID, verify the analytics consumer processed it, then remove that DLQ entry. The billing core never consumes this stream, so analytics replay has no customer email, webhook or state-transition side effect. Never copy the payload into logs or tickets.
+
+To rebuild ClickHouse, first back up PostgreSQL and record the current Django migration targets. Stop only the dashboard and analytics processes; billing remains available. Do not delete the Redis pending list. Recreate the analytics database, run the schema migration, replay the retained ledger, then start the consumer before the API and dashboard. Duplicates from pending entries and backfill collapse by original event ID:
+
+```bash
+docker compose stop dashboard analytics-api analytics-consumer
+docker compose exec redis_events redis-cli XPENDING chargeflow:events analytics
+docker compose exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --param_database "$CLICKHOUSE_DB" --query "DROP DATABASE IF EXISTS {database:Identifier}"'
+docker compose run --rm analytics-migrate
+docker compose exec backend python manage.py emit_backfill --since 1970-01-01
+docker compose up -d analytics-consumer
+docker compose exec backend python manage.py reconcile_analytics
+docker compose up -d analytics-api dashboard
+```
+
+For a code rollback, record the last applied `events` migration before the analytics upgrade as `PRE_ANALYTICS_EVENTS_MIGRATION`. Back up PostgreSQL, stop analytics plus all Django processes, and use the new application image to reverse the additive migration before restoring old code. This removes the analytics ledger and cannot restore history that the outbox had already pruned:
+
+```bash
+docker compose stop dashboard analytics-api analytics-consumer backend celery_worker webhook_worker notification_worker celery_beat
+docker compose run --rm backend python manage.py migrate events "$PRE_ANALYTICS_EVENTS_MIGRATION"
+# restore the previous application version only after the reversal succeeds
+docker compose up -d --build --wait
+```
+
+Operational diagnostics should use the read-only ClickHouse account. It is restricted server-side and cannot insert, alter or drop tables. Keep diagnostics project- and date-bounded, use `billing_events FINAL` when checking facts, and never copy JWTs or raw event payloads into tickets or logs.
 
 ## Outbound webhooks
 
