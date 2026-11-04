@@ -25,6 +25,7 @@ def test_read_principal_can_mint_only_its_project_token(organization, user):
     url = "/api/v1/analytics/token/"
     assert client.post(url, {}, format="json").status_code == 401
     other = Organization.objects.create(owner=user, name="Other project")
+    OrganizationMembership.objects.create(organization=other, user=user, role="owner")
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {key}", HTTP_X_ORGANIZATION_ID=str(other.pk))
     with override_settings(ANALYTICS_JWT_SECRET=secret):
         response = client.post(url, {}, format="json")
@@ -95,3 +96,14 @@ def test_archive_rolls_back_with_billing(customer, plan):
             raise RuntimeError("abort")
     assert not AnalyticsFact.objects.exists()
     assert not OutboxMessage.objects.exists()
+
+
+def test_removed_membership_is_not_recreated_by_token_issuer(organization, user):
+    OrganizationMembership.objects.filter(user=user).delete()
+    client = APIClient()
+    client.force_authenticate(user)
+    client.credentials(HTTP_X_ORGANIZATION_ID=str(organization.pk))
+    with override_settings(ANALYTICS_JWT_SECRET="synthetic-stage11-signing-key-with-32-bytes"):
+        response = client.post("/api/v1/analytics/token/", {}, format="json")
+    assert response.status_code == 403
+    assert not OrganizationMembership.objects.filter(user=user).exists()
