@@ -1,9 +1,12 @@
 import json
 from unittest.mock import patch
 
+from django.test import override_settings
+
 from events.services import record_event
 
 
+@override_settings(REDIS_EVENTS_URL="redis://fixture")
 def test_reconciliation_repairs_monetary_drift_with_unchanged_raw_payload(organization):
     from events.reconciliation import reconcile_analytics
 
