@@ -1,4 +1,4 @@
-FROM node:22.14.0-alpine3.21 AS build
+FROM node:22-alpine AS build
 
 WORKDIR /app
 COPY dashboard/package.json dashboard/package-lock.json ./
@@ -6,7 +6,7 @@ RUN npm ci
 COPY dashboard/ ./
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27.4-alpine3.21
+FROM nginxinc/nginx-unprivileged:stable-alpine
 
 COPY dashboard/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html

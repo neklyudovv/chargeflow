@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DataTable, FilledTrendChart, MovementChart, Panel, StatGrid, TrendChart } from './components';
 import { fetchMetric, fetchOverviewCsv, issueAnalyticsToken } from './api';
+import { supportedCurrencies } from './currencies';
 import type {
   ApiResponse,
   Churn,
@@ -28,6 +29,7 @@ interface Session {
 
 function initialFilters(): Filters {
   const to = new Date();
+  to.setUTCDate(to.getUTCDate() + 1);
   const from = new Date(to);
   from.setUTCDate(from.getUTCDate() - 30);
   return {
@@ -46,7 +48,7 @@ function money(value: string, currency: string): string {
 }
 
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
-const listedCurrencies = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY'];
+const isAbortError = (error: unknown) => error instanceof Error && error.name === 'AbortError';
 
 export function App() {
   const queryClient = useQueryClient();
@@ -61,6 +63,14 @@ export function App() {
   const [exportError, setExportError] = useState('');
   const connectionSequence = useRef(0);
   const authController = useRef<AbortController | null>(null);
+  const exportController = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    connectionSequence.current += 1;
+    authController.current?.abort();
+    exportController.current?.abort();
+    queryClient.cancelQueries();
+  }, [queryClient]);
 
   useEffect(() => {
     if (!session) return;
@@ -78,15 +88,17 @@ export function App() {
           ? { ...current, accessToken: token.accessToken, expiresIn: token.expiresIn }
           : current);
       } catch (error) {
-        if (!(error instanceof DOMException && error.name === 'AbortError')) {
-          connectionSequence.current += 1;
-          setConnectionError(error instanceof Error ? error.message : 'Session refresh failed.');
-          setSession(null);
-          setCredential('');
-          setOrganizationId('');
-          queryClient.cancelQueries();
-          queryClient.clear();
-        }
+        if (isAbortError(error) || connectionSequence.current !== sequence) return;
+        connectionSequence.current += 1;
+        exportController.current?.abort();
+        setExporting(false);
+        setExportError('');
+        setConnectionError(error instanceof Error ? error.message : 'Session refresh failed.');
+        setSession(null);
+        setCredential('');
+        setOrganizationId('');
+        queryClient.cancelQueries();
+        queryClient.clear();
       }
     }, Math.max(1_000, session.expiresIn * 1_000 - 30_000));
     return () => window.clearTimeout(timer);
@@ -96,9 +108,12 @@ export function App() {
     event.preventDefault();
     const sequence = ++connectionSequence.current;
     authController.current?.abort();
+    exportController.current?.abort();
     await queryClient.cancelQueries();
     queryClient.clear();
     setConnectionError('');
+    setExportError('');
+    setExporting(false);
     setConnecting(true);
     const controller = new AbortController();
     authController.current = controller;
@@ -113,7 +128,7 @@ export function App() {
         connectionId: sequence,
       });
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+      if (!isAbortError(error) && sequence === connectionSequence.current) {
         setConnectionError(error instanceof Error ? error.message : 'Unable to connect.');
       }
     } finally {
@@ -124,11 +139,13 @@ export function App() {
   function disconnect() {
     connectionSequence.current += 1;
     authController.current?.abort();
+    exportController.current?.abort();
     setSession(null);
     setCredential('');
     setOrganizationId('');
     setConnectionError('');
     setExportError('');
+    setExporting(false);
     queryClient.cancelQueries();
     queryClient.clear();
   }
@@ -219,10 +236,15 @@ export function App() {
   const queryError = queries.find((query) => query.error)?.error;
 
   async function exportCsv() {
+    const sequence = session.connectionId;
+    exportController.current?.abort();
+    const controller = new AbortController();
+    exportController.current = controller;
     setExporting(true);
     setExportError('');
     try {
-      const blob = await fetchOverviewCsv(session.accessToken, filters);
+      const blob = await fetchOverviewCsv(session.accessToken, filters, controller.signal);
+      if (controller.signal.aborted || connectionSequence.current !== sequence) return;
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -232,9 +254,11 @@ export function App() {
       anchor.remove();
       URL.revokeObjectURL(url);
     } catch (error) {
+      if (isAbortError(error) || connectionSequence.current !== sequence) return;
       setExportError(error instanceof Error ? error.message : 'Export failed.');
     } finally {
-      setExporting(false);
+      if (connectionSequence.current === sequence) setExporting(false);
+      if (exportController.current === controller) exportController.current = null;
     }
   }
 
@@ -261,14 +285,14 @@ export function App() {
         </label>
         <label>Currency
           <select
-            value={listedCurrencies.includes(draftFilters.currency) ? draftFilters.currency : 'OTHER'}
+            value={supportedCurrencies.includes(draftFilters.currency) ? draftFilters.currency : 'OTHER'}
             onChange={(event) => setDraftFilters({ ...draftFilters, currency: event.target.value === 'OTHER' ? '' : event.target.value })}
           >
-            {listedCurrencies.map((currency) => <option value={currency} key={currency}>{currency}</option>)}
+            {supportedCurrencies.map((currency) => <option value={currency} key={currency}>{currency}</option>)}
             <option value="OTHER">Other…</option>
           </select>
         </label>
-        {!listedCurrencies.includes(draftFilters.currency) && <label>Custom currency
+        {!supportedCurrencies.includes(draftFilters.currency) && <label>Custom currency
           <input
             value={draftFilters.currency}
             onChange={(event) => setDraftFilters({ ...draftFilters, currency: event.target.value.toUpperCase() })}
@@ -307,7 +331,7 @@ export function App() {
               { label: 'Active subscriptions', value: overview.data.data.active_subscriptions },
               { label: 'Trials', value: overview.data.data.trials },
               { label: 'ARPU', value: money(overview.data.data.arpu, filters.currency) },
-              { label: '30-day churn', value: percent(overview.data.data.churn_rate_30d) },
+              { label: 'Rolling 30-day churn', value: percent(overview.data.data.churn_rate_30d) },
             ]} />
             <FilledTrendChart label="Monthly recurring revenue over time" data={overview.data.data.sparkline} />
             <DataTable caption="Monthly recurring revenue data" columns={[{ key: 'date', label: 'Date' }, { key: 'mrr', label: `MRR (${filters.currency})` }]} rows={overview.data.data.sparkline} />
@@ -366,7 +390,7 @@ export function App() {
               { label: 'Failed attempts', value: payments.data.data.failed_attempts },
               { label: 'Success rate', value: percent(payments.data.data.success_rate) },
               { label: 'Recovered amount', value: money(payments.data.data.recovered_amount, filters.currency) },
-              { label: 'Recovery rate', value: percent(payments.data.data.recovery_rate) },
+              { label: 'Failure-cohort recovery rate', value: percent(payments.data.data.recovery_rate) },
               { label: 'At-risk MRR', value: money(payments.data.data.at_risk_mrr, filters.currency) },
             ]} />
             <TrendChart label="Payment attempts over time" data={payments.data.data.series} lines={[{ key: 'successful_attempts', label: 'Successful', color: '#087f75' }, { key: 'failed_attempts', label: 'Failed', color: '#b25a5a' }]} />

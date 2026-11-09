@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 
@@ -84,5 +84,33 @@ describe('App session lifecycle', () => {
 
     expect(metricSignal?.aborted).toBe(true);
     expect(screen.getByLabelText('API key or token')).toHaveValue('');
+  });
+
+  it('ignores a late refresh failure from the previous connection', async () => {
+    let tokenCalls = 0;
+    let rejectRefresh: (error: Error) => void = () => undefined;
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (!url.includes('/api/v1/analytics/token/')) return metricResponse(url);
+      tokenCalls += 1;
+      if (tokenCalls === 2) {
+        return new Promise<Response>((_resolve, reject) => { rejectRefresh = reject; });
+      }
+      return new Response(JSON.stringify({ access_token: `jwt-${tokenCalls}`, token_type: 'Bearer', expires_in: tokenCalls === 1 ? 1 : 600 }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    wrapper();
+
+    fireEvent.change(screen.getByLabelText('API key or token'), { target: { value: 'cf_first' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(tokenCalls).toBe(2), { timeout: 2_500 });
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    fireEvent.change(screen.getByLabelText('API key or token'), { target: { value: 'cf_second' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await screen.findByRole('button', { name: 'Disconnect' });
+    await act(async () => rejectRefresh(new Error('old refresh failed')));
+
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeVisible();
+    expect(screen.queryByLabelText('API key or token')).not.toBeInTheDocument();
   });
 });
