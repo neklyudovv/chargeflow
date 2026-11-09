@@ -51,8 +51,11 @@ SECRET_KEY = required('DJANGO_SECRET_KEY', secret=True)
 WEBHOOK_SECRET = required('WEBHOOK_SECRET', secret=True)
 DEBUG = os.environ.get('DJANGO_DEBUG', 'False') == 'True'
 ANALYTICS_JWT_SECRET = os.environ.get("ANALYTICS_JWT_SECRET", "").strip()
-if ANALYTICS_JWT_SECRET and len(ANALYTICS_JWT_SECRET.encode()) < 32:
-    raise ImproperlyConfigured("ANALYTICS_JWT_SECRET must be at least 32 bytes")
+if ANALYTICS_JWT_SECRET and (
+    len(ANALYTICS_JWT_SECRET.encode()) < 32
+    or ANALYTICS_JWT_SECRET.lower().startswith(('your-', 'change-me', 'changeme', 'replace-me'))
+):
+    raise ImproperlyConfigured("ANALYTICS_JWT_SECRET must be at least 32 bytes and non-placeholder")
 if not DEBUG and os.environ.get("CLICKHOUSE_URL", "").strip() and not ANALYTICS_JWT_SECRET:
     raise ImproperlyConfigured("ANALYTICS_JWT_SECRET must be configured outside DEBUG")
 
@@ -337,7 +340,7 @@ CELERY_TASK_TIME_LIMIT = 900
 
 REDIS_EVENTS_URL = os.environ.get("REDIS_EVENTS_URL", "").strip()
 CLICKHOUSE_URL = os.environ.get("CLICKHOUSE_URL", "").strip()
-CLICKHOUSE_DATABASE = os.environ.get("CLICKHOUSE_DATABASE", "chargeflow").strip()
+CLICKHOUSE_DATABASE = os.environ.get("CLICKHOUSE_DATABASE", "analytics").strip()
 CLICKHOUSE_READ_USERNAME = os.environ.get("CLICKHOUSE_READ_USERNAME", "").strip()
 CLICKHOUSE_READ_PASSWORD = os.environ.get("CLICKHOUSE_READ_PASSWORD", "")
 CLICKHOUSE_HTTP_TIMEOUT_SECONDS = ranged_int("CLICKHOUSE_HTTP_TIMEOUT_SECONDS", 10, 1, 60)

@@ -83,12 +83,6 @@ class AnalyticsTokenView(APIView):
         description="", request=None, responses={200: AnalyticsTokenResponse, 503: ErrorResponse},
     )
     def post(self, request):
-        if not isinstance(request.user, ProjectPrincipal) and not request.user.memberships.exists():
-            # pre-membership owners can exist only on installations upgraded from the legacy project model
-            OrganizationMembership.objects.bulk_create([
-                OrganizationMembership(organization=organization, user=request.user, role=OrganizationMembership.Role.OWNER)
-                for organization in Organization.objects.filter(owner=request.user)
-            ], ignore_conflicts=True)
         organization = get_request_organization(request)
         if organization is None:
             raise APIError("organization_required", "Select an organization for this operation.")
