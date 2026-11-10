@@ -219,12 +219,23 @@ docker compose up -d --build --wait
 
 ### Local Python development and tests
 
-Install dependencies in a virtual environment with `pip install -r requirements-dev.txt`. Start infrastructure with `docker compose up -d db redis`. For commands outside Docker, override the container hostnames:
+Install dependencies in a virtual environment with `pip install -r requirements-dev.txt`. For inline-only local development, start PostgreSQL with `docker compose up -d db` and override the full-stack values copied into `.env`:
 
 ```bash
 export POSTGRES_HOST=localhost
-export CELERY_BROKER_URL=redis://localhost:6379/0
-export REDIS_THROTTLE_URL=redis://localhost:6379/1
+export DJANGO_DEBUG=True
+export CELERY_TASK_ALWAYS_EAGER=True
+export CELERY_BROKER_URL=""
+export REDIS_THROTTLE_URL=""
+export REDIS_EVENTS_URL=""
+export CLICKHOUSE_URL=""
+export CLICKHOUSE_USERNAME=""
+export CLICKHOUSE_PASSWORD=""
+export CLICKHOUSE_READ_USERNAME=""
+export CLICKHOUSE_READ_PASSWORD=""
+export CLICKHOUSE_DATABASE=""
+export ANALYTICS_JWT_SECRET=""
+export ANALYTICS_REDIS_URL=""
 python manage.py migrate
 python manage.py runserver
 ```
@@ -236,7 +247,7 @@ DJANGO_DEBUG=True CELERY_TASK_ALWAYS_EAGER=True pytest
 pip-audit -r requirements.txt
 ```
 
-CI runs PostgreSQL tests with the coverage gate, the real-worker billing chain, dependency auditing and a complete Compose smoke test. Docker exposes PostgreSQL and Redis only on the loopback interface for local commands.
+CI is configured to run PostgreSQL tests with the coverage gate, success and 1/3/7 real-worker billing chains, dependency auditing, analytics service tests, dashboard checks and the Compose browser smoke. The policy smoke advances only persisted due timestamps; it does not wait seven wall-clock days. The Compose smoke uses a signed inbound mock-provider webhook and loopback SMTP; it does not verify outbound webhook delivery to a public HTTPS receiver, a real payment provider or external email delivery. Docker exposes PostgreSQL and Redis only on the loopback interface for local commands.
 
 ### Existing SQLite data
 
@@ -255,25 +266,25 @@ The old `db.sqlite3` file is not deleted or converted automatically. If it conta
 
 The dashboard accepts either a raw human token or a raw `cf_` API key. A human with several projects may also supply the organization ID; an API key is always bound to its own project and cannot impersonate a human or select another project. The dashboard keeps the original credential, the ten-minute analytics JWT and query results in memory only. It never writes them to URLs, browser storage or third-party services. Disconnecting cancels requests and clears the credential and cache.
 
-`POST /api/v1/analytics/token/` accepts no request body. It requires a current project membership or a non-revoked read/read-write project key and returns a short-lived HS256 token with signed `org_id`, `sub`, `role`, `aud=analytics`, `iat` and `exp` claims. The response is `Cache-Control: no-store`; the analytics API derives project scope only from the verified token. Revoking the source credential prevents refresh, while an already issued token remains valid for at most ten minutes.
+`POST /api/v1/analytics/token/` accepts no request body. It requires a current project membership or a non-revoked read-scoped project key and returns a short-lived HS256 token with signed `org_id`, `sub`, `role`, `aud=analytics`, `iat` and `exp` claims. The response is `Cache-Control: no-store`; the analytics API derives project scope only from the verified token. Revoking the source credential prevents refresh, while an already issued token remains valid for at most ten minutes.
 
-The dashboard proxies billing requests at `/api/v1` and analytics requests at `/analytics/v1`; clients do not need cross-origin access. Every analytics endpoint requires `currency`, or defaults the date window to the last 30 UTC days when both dates are omitted. `from` is inclusive, `to` is exclusive, ranges are at most 366 days, and currencies are uppercase three-letter codes. `interval` is `day`, `week` or `month`. `format=json` returns `{currency,from,to,data}`; `format=csv` downloads the same selected metric through authenticated headers. Unknown parameters, `org_id`, invalid ranges and lowercase currencies are rejected. The per-project request limit defaults to 60 per minute and fails closed if its Redis backend is unavailable.
+The dashboard proxies billing requests at `/api/v1` and analytics requests at `/analytics/v1`; clients do not need cross-origin access. Every analytics endpoint requires `currency`. When dates are omitted, the range independently defaults to the last 30 UTC days. `from` is inclusive, `to` is exclusive, ranges are at most 366 days, and currencies are uppercase three-letter codes. `interval` is `day`, `week` or `month`. `format=json` returns `{currency,from,to,data}`; `format=csv` downloads the same selected metric through authenticated headers. Unknown parameters, `org_id`, invalid ranges and lowercase currencies are rejected. The per-project request limit defaults to 60 per minute and fails closed if its Redis backend is unavailable.
 
 The nine analytics resources are:
 
 | Resource | Definition and units |
 |---|---|
-| `overview` | MRR, collected revenue and ARPU are decimal currency strings; active subscriptions count only `active`, trials count only `trial`; ARPU is MRR divided by distinct recurring customers; sparkline is as-of MRR and churn is the rolling 30-day fraction |
+| `overview` | MRR, collected revenue and ARPU are decimal currency strings; active subscriptions count only `active`, trials count only `trial`; ARPU is MRR divided by distinct recurring customers; sparkline is as-of MRR; churn always covers `[to - 30 days, to)` independently of selected `from` |
 | `revenue/timeseries` | `payment.succeeded` amount once per payment, never invoice and payment together; bucket amount and cumulative amount are decimal currency strings |
-| `mrr/movement` | normalized MRR deltas for new, churn and reactivation; expansion and contraction are not reported because plan changes do not exist |
+| `mrr/movement` | normalized MRR deltas for new, churn and reactivation; events outside those buckets carry `movement_type=none`; expansion and contraction are not reported because plan changes do not exist |
 | `subscriptions/timeseries` | active, trial, overdue and canceled state at each bucket end, plus new and canceled counts in the bucket |
 | `subscriptions/funnel` | trial signup cohorts converted by their first paid activation before `to`; conversion rate is a fraction from 0 to 1 |
 | `churn` | lost recurring customers divided by opening recurring customers and lost MRR divided by opening MRR; a customer is lost only when its last recurring subscription is lost; voluntary and non-payment cancellations are separate; zero opening denominators return 0 |
-| `payments/health` | actual attempt successes/failures, daily success fraction, decline counts, attempts to successful invoice payment, recovered amount and recovered-invoice fraction, plus latest overdue MRR at risk |
+| `payments/health` | actual attempt successes/failures, daily success fraction, decline counts and attempts to successful invoice payment; recovery rate is unique invoices whose first failure is in `[from,to)` and that recover by `to`, divided by all unique invoices in that first-failure cohort; recovered amount sums all `is_recovery` successes inside the selected window even when first failure predates it; latest overdue MRR is at risk |
 | `plans/breakdown` | collected revenue, live recurring subscribers and current MRR by plan |
 | `cohorts/retention` | subscription signup-month size and month-end retention; future or unobserved cells are null, and trials are not treated as paid |
 
-All rates are fractions from 0 to 1; the dashboard formats them as percentages. All monetary values are decimal strings, never binary floats. MRR normalizes day, week, month and year prices into a monthly amount. MRR and subscription state use facts before `from` to establish the opening state. Currency is always filtered before aggregation; no FX conversion or cross-currency sum is performed.
+All rates are fractions from 0 to 1; the dashboard formats them as percentages. All monetary values are decimal strings, never binary floats. MRR normalizes day, week, month and year prices into a monthly amount. MRR and subscription state use facts before `from` to establish the opening state. Currency is always filtered before aggregation; no FX conversion or cross-currency sum is performed. ClickHouse views and SQL queries perform history aggregation; the API does not load raw event history into Python to calculate metrics.
 
 ### Retention, cutover and privacy
 
@@ -287,7 +298,7 @@ Backfill replays stored originals directly to the analytics stream, preserving e
 docker compose exec backend python manage.py emit_backfill --since 2026-01-01
 ```
 
-The nightly reconciliation compares bounded per-project/per-day deduplicated ClickHouse counts and `payment.succeeded` sums with the ledger, reports drift without payloads or credentials, and re-emits only missing original events. Run it explicitly after an outage or before accepting a rebuilt read model:
+The nightly reconciliation compares bounded per-project, day and currency deduplicated ClickHouse counts and `payment.succeeded` totals with the ledger. It also checks canonical promoted columns against the stored raw envelope, reports drift without payloads or credentials, and re-emits missing or corrupt originals. Run it explicitly after an outage or before accepting a rebuilt read model:
 
 ```bash
 docker compose exec backend python manage.py reconcile_analytics
@@ -295,34 +306,37 @@ docker compose exec backend python manage.py reconcile_analytics
 
 ### DLQ and rebuild operations
 
-The consumer acknowledges a stream entry only after a successful ClickHouse insert. It reclaims stale pending entries after 60 seconds. A malformed or unsupported message is moved after five deliveries to the bounded `chargeflow:events:dlq`; if writing the DLQ fails, the original remains pending. Inspect queue state without printing payload fields:
+The consumer acknowledges a stream entry only after a successful ClickHouse insert. It reclaims stale pending entries after 60 seconds. A malformed or unsupported message is moved after five deliveries to the bounded `chargeflow:events:dlq`; if writing the DLQ fails, the original remains pending. Use the analytics CLI so routine inspection does not print payload fields:
 
 ```bash
-docker compose exec redis_events redis-cli XPENDING chargeflow:events analytics
-docker compose exec redis_events redis-cli XLEN chargeflow:events:dlq
-docker compose exec redis_events redis-cli XINFO GROUPS chargeflow:events
+docker compose exec analytics-consumer python -m analytics.app.dlq inspect
+STREAM_ID=1700000000000-0
+docker compose exec analytics-consumer python -m analytics.app.dlq replay --id "$STREAM_ID"
 ```
 
-Inspect an individual DLQ envelope only in a controlled terminal with history and capture disabled. Replay only after correcting the cause. Copy the original envelope fields to `chargeflow:events` with a new Redis stream ID, verify the analytics consumer processed it, then remove that DLQ entry. The billing core never consumes this stream, so analytics replay has no customer email, webhook or state-transition side effect. Never copy the payload into logs or tickets.
+Replay only after correcting the cause and verifying the selected ID. The command atomically restores the original envelope to `chargeflow:events` and removes the DLQ entry. The billing core never consumes this stream, so analytics replay has no customer email, webhook or state-transition side effect. Never copy payloads into logs or tickets.
 
-To rebuild ClickHouse, first back up PostgreSQL and record the current Django migration targets. Stop only the dashboard and analytics processes; billing remains available. Do not delete the Redis pending list. Recreate the analytics database, run the schema migration, replay the retained ledger, then start the consumer before the API and dashboard. Duplicates from pending entries and backfill collapse by original event ID:
+To rebuild ClickHouse, first back up PostgreSQL and record the current Django migration targets. Stop only the dashboard and analytics processes; billing remains available. Do not delete the Redis pending list. Recreate the analytics database, run the schema migration, start the consumer, and only then replay the retained ledger. Duplicates from pending entries and backfill collapse by original event ID:
 
 ```bash
 docker compose stop dashboard analytics-api analytics-consumer
 docker compose exec redis_events redis-cli XPENDING chargeflow:events analytics
 docker compose exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --param_database "$CLICKHOUSE_DB" --query "DROP DATABASE IF EXISTS {database:Identifier}"'
 docker compose run --rm analytics-migrate
+docker compose up -d --wait analytics-consumer
 docker compose exec backend python manage.py emit_backfill --since 1970-01-01
-docker compose up -d analytics-consumer
 docker compose exec backend python manage.py reconcile_analytics
 docker compose up -d analytics-api dashboard
 ```
 
-For a code rollback, record the last applied `events` migration before the analytics upgrade as `PRE_ANALYTICS_EVENTS_MIGRATION`. Back up PostgreSQL, stop analytics plus all Django processes, and use the new application image to reverse the additive migration before restoring old code. This removes the analytics ledger and cannot restore history that the outbox had already pruned:
+The stream retains approximately one million entries. Before rebuilding more retained facts than that budget, either increase the stream budget above the ledger count or use a reviewed bounded procedure that pauses the publisher and waits for consumer-group lag to return to zero between ledger ranges. Do not run an unthrottled full replay that can trim entries before the consumer reads them; prove ledger and ClickHouse counts before reopening the API.
+
+For a code rollback, back up PostgreSQL, keep the new application image, stop all updated processes, and ensure only infrastructure is healthy. Reverse the additive archive migration to `0003_notification_fanout_state` with dependencies disabled, then restore the previous code. This removes the analytics ledger and cannot restore history that the outbox had already pruned:
 
 ```bash
 docker compose stop dashboard analytics-api analytics-consumer backend celery_worker webhook_worker notification_worker celery_beat
-docker compose run --rm backend python manage.py migrate events "$PRE_ANALYTICS_EVENTS_MIGRATION"
+docker compose up -d --wait db redis redis_events clickhouse
+docker compose run --no-deps --rm backend python manage.py migrate events 0003_notification_fanout_state
 # restore the previous application version only after the reversal succeeds
 docker compose up -d --build --wait
 ```

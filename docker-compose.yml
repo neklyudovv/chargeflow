@@ -78,11 +78,8 @@ services:
       CLICKHOUSE_USER: ${CLICKHOUSE_USERNAME:?set CLICKHOUSE_USERNAME in .env}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
-      CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
-      CLICKHOUSE_READ_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
     volumes:
       - clickhouse_data:/var/lib/clickhouse
-      - ./docker/clickhouse/init-read-user.sh:/docker-entrypoint-initdb.d/init-read-user.sh:ro
       - ./docker/clickhouse/runtime-limits.xml:/etc/clickhouse-server/config.d/runtime-limits.xml:ro
     mem_limit: 1g
     ulimits:
@@ -202,6 +199,8 @@ services:
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_USERNAME: ${CLICKHOUSE_USERNAME:?set CLICKHOUSE_USERNAME in .env}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
+      CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
+      CLICKHOUSE_READ_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
       CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_REDIS_URL: redis://redis:6379/2
@@ -216,8 +215,8 @@ services:
     <<: *analytics
     environment:
       CLICKHOUSE_URL: http://clickhouse:8123
-      CLICKHOUSE_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
+      CLICKHOUSE_USERNAME: ""
+      CLICKHOUSE_PASSWORD: ""
       CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
       CLICKHOUSE_READ_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
       CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
@@ -243,6 +242,8 @@ services:
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_USERNAME: ${CLICKHOUSE_USERNAME:?set CLICKHOUSE_USERNAME in .env}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
+      CLICKHOUSE_READ_USERNAME: ""
+      CLICKHOUSE_READ_PASSWORD: ""
       CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_REDIS_URL: redis://redis:6379/2
@@ -254,7 +255,7 @@ services:
         condition: service_healthy
     command: ["python", "-m", "analytics.app.consumer"]
     healthcheck:
-      test: ["CMD", "python", "-c", "from pathlib import Path; assert b'analytics.app.consumer' in Path('/proc/1/cmdline').read_bytes()"]
+      test: ["CMD", "python", "-c", "from pathlib import Path; import time; p = Path('/tmp/analytics-consumer-heartbeat'); assert p.is_file() and time.time() - p.stat().st_mtime <= 60"]
       interval: 15s
       timeout: 5s
       retries: 5
