@@ -41,20 +41,20 @@ export function StatGrid({
   );
 }
 
-interface Column {
-  key: string;
+interface Column<T extends object> {
+  key: Extract<keyof T, string>;
   label: string;
   format?: (value: unknown) => ReactNode;
 }
 
-export function DataTable({
+export function DataTable<T extends object>({
   caption,
   columns,
   rows,
 }: {
   caption: string;
-  columns: Column[];
-  rows: Array<Record<string, unknown>>;
+  columns: Array<Column<T>>;
+  rows: T[];
 }) {
   if (!rows.length) return <p className="empty">No data for the selected filters.</p>;
   return (
@@ -66,7 +66,7 @@ export function DataTable({
         </thead>
         <tbody>
           {rows.map((row, rowIndex) => (
-            <tr key={String(row.id ?? row.date ?? row.cohort ?? row.plan_id ?? rowIndex)}>
+            <tr key={columns[0] ? String(row[columns[0].key]) : rowIndex}>
               {columns.map((column) => (
                 <td key={column.key}>{column.format ? column.format(row[column.key]) : String(row[column.key] ?? '—')}</td>
               ))}
@@ -80,14 +80,14 @@ export function DataTable({
 
 const chartMargin = { top: 8, right: 12, bottom: 4, left: 0 };
 
-export function TrendChart({
+export function TrendChart<T extends { date: string }>({
   label,
   data,
   lines,
 }: {
   label: string;
-  data: Array<Record<string, unknown>>;
-  lines: Array<{ key: string; label: string; color: string }>;
+  data: T[];
+  lines: Array<{ key: Extract<keyof T, string>; label: string; color: string }>;
 }) {
   if (!data.length) return null;
   return (
@@ -108,7 +108,7 @@ export function TrendChart({
   );
 }
 
-export function FilledTrendChart({ label, data }: { label: string; data: Array<Record<string, unknown>> }) {
+export function FilledTrendChart<T extends { date: string; mrr: string | number }>({ label, data }: { label: string; data: T[] }) {
   if (!data.length) return null;
   return (
     <div className="chart" role="img" aria-label={label}>
@@ -125,7 +125,12 @@ export function FilledTrendChart({ label, data }: { label: string; data: Array<R
   );
 }
 
-export function MovementChart({ data }: { data: Array<Record<string, unknown>> }) {
+export function MovementChart<T extends {
+  date: string;
+  new: string | number;
+  reactivation: string | number;
+  churn: string | number;
+}>({ data }: { data: T[] }) {
   if (!data.length) return null;
   return (
     <div className="chart" role="img" aria-label="MRR movement by interval">
