@@ -1,20 +1,19 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from decimal import Decimal
+from urllib.parse import urlparse
 from uuid import uuid4
 
 import pytest
-import clickhouse_connect
 from clickhouse_connect.driver.exceptions import DatabaseError
 from fastapi.testclient import TestClient
 from redis import Redis
 from redis.exceptions import RedisError
 
-from analytics.app import metrics
 from analytics.app.api import create_app
 from analytics.app.config import Settings
 from analytics.app.consumer import Consumer
+from analytics.app.dlq import replay
 from analytics.app.store import ClickHouseStore
 from analytics.tests.test_stage11_acceptance import auth, fact, seed
 
@@ -86,6 +85,29 @@ def test_full_metric_contract_and_boundary_openings(analytics_stack):
     assert churn_with_opening["logo_churn"] == 1 and churn_with_opening["revenue_churn"] == 1
 
 
+def test_daily_rollup_stays_bounded_above_ten_thousand_facts(analytics_stack):
+    store, _, client, _ = analytics_stack
+    historical = [
+        fact(
+            "payment.succeeded", "01-01", invoice_id=index, payment_attempt_id=index,
+            status="success", is_recovery=False,
+        )
+        for index in range(1, 10002)
+    ]
+    store.insert_events([
+        *historical,
+        fact("payment.succeeded", "02-01", invoice_id=10002, payment_attempt_id=10002, status="success", is_recovery=False),
+    ])
+    store.client.set_client_setting("max_result_rows", 4)
+    response = client.get(
+        "/v1/revenue/timeseries",
+        params={"from": "2026-02-01", "to": "2026-02-02", "currency": "USD"},
+        headers=auth(),
+    )
+    assert response.status_code == 200
+    assert Decimal(response.json()["data"][0]["amount"]) == Decimal("12.50")
+
+
 def test_timestamp_ties_and_concurrent_old_replay_are_stable(analytics_stack):
     store, _, _, settings = analytics_stack
     activated = fact("subscription.activated", "01-03", mrr_delta="10", movement_type="new")
@@ -101,9 +123,12 @@ def test_timestamp_ties_and_concurrent_old_replay_are_stable(analytics_stack):
     store.insert_events([activated, canceled])
     rows = store.client.query("SELECT count() FROM billing_events FINAL").result_rows[0][0]
     assert rows == 2
-    facts = store.facts(11, "USD", datetime(2026, 2, 1, tzinfo=timezone.utc))
-    assert metrics.states_at(list(reversed(facts)), datetime(2026, 2, 1, tzinfo=timezone.utc))[1]["status"] == "canceled"
-    assert Decimal(metrics.overview(facts, datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 2, 1, tzinfo=timezone.utc))["mrr"]) == 0
+    query = {"from": "2026-01-01", "to": "2026-02-01", "currency": "USD"}
+    client = analytics_stack[2]
+    overview = client.get("/v1/overview", params=query, headers=auth()).json()["data"]
+    subscriptions = client.get("/v1/subscriptions/timeseries", params=query, headers=auth()).json()["data"]
+    assert Decimal(overview["mrr"]) == 0
+    assert subscriptions[-1]["canceled"] == 1
 
 
 def test_poison_waits_for_budget_and_dlq_failure_stays_pending(analytics_stack, monkeypatch, caplog):
@@ -128,17 +153,48 @@ def test_poison_waits_for_budget_and_dlq_failure_stays_pending(analytics_stack, 
     redis_client.xreadgroup("analytics", "poison-edge", {"chargeflow:events": ">"}, count=1)
     for _ in range(5):
         redis_client.xclaim("chargeflow:events", "analytics", "poison-edge", 0, [second_id])
-    class BrokenPipeline:
-        def xadd(self, *args, **kwargs):
-            return self
-        def xack(self, *args, **kwargs):
-            return self
-        def execute(self):
-            raise RedisError("synthetic DLQ outage")
-    monkeypatch.setattr(redis_client, "pipeline", lambda transaction=True: BrokenPipeline())
+    monkeypatch.setattr(redis_client, "eval", lambda *args: (_ for _ in ()).throw(RedisError("synthetic DLQ outage")))
     with pytest.raises(RedisError, match="synthetic DLQ outage"):
         consumer.process_messages(redis_client.xclaim("chargeflow:events", "analytics", "poison-edge", 0, [second_id]))
     assert redis_client.xpending("chargeflow:events", "analytics")["pending"] == 1
+
+
+def test_unrepresentable_fact_does_not_block_valid_batch(analytics_stack):
+    store, redis_client, _, _ = analytics_stack
+    consumer = Consumer(redis_client, store, consumer_name="representation-edge")
+    invalid = fact("payment.succeeded", "01-05", amount="0.00001", status="success", is_recovery=False)
+    valid = fact("payment.succeeded", "01-06", payment_attempt_id=2, status="success", is_recovery=False)
+    for event in (invalid, valid):
+        redis_client.xadd("chargeflow:events", {
+            key: json.dumps(value) if key == "payload" else str(value)
+            for key, value in event.items()
+        })
+    consumer.run_once(block_ms=1)
+    assert store.client.query("SELECT count() FROM billing_events FINAL").result_rows[0][0] == 1
+    assert redis_client.xpending("chargeflow:events", "analytics")["pending"] == 1
+
+
+def test_consumer_heartbeat_requires_both_dependencies(analytics_stack, monkeypatch, tmp_path):
+    store, redis_client, _, _ = analytics_stack
+    consumer = Consumer(redis_client, store, consumer_name="heartbeat-edge")
+    heartbeat = tmp_path / "heartbeat"
+    consumer.record_heartbeat(heartbeat)
+    assert heartbeat.exists()
+    failed = tmp_path / "failed-heartbeat"
+    monkeypatch.setattr(store, "ping", lambda: False)
+    with pytest.raises(RuntimeError, match="dependencies"):
+        consumer.record_heartbeat(failed)
+    assert not failed.exists()
+
+
+def test_dlq_replay_keeps_source_when_stream_append_fails(analytics_stack):
+    _, redis_client, _, _ = analytics_stack
+    envelope = json.dumps({"event_id": str(uuid4()), "payload": "{}"})
+    message_id = redis_client.xadd("chargeflow:events:dlq", {"envelope": envelope})
+    redis_client.set("chargeflow:events", "wrong-type-fixture")
+    with pytest.raises(RedisError):
+        replay(redis_client, message_id)
+    assert redis_client.xlen("chargeflow:events:dlq") == 1
 
 
 def test_wrong_claims_and_limiter_failure_fail_closed(analytics_stack, monkeypatch):
@@ -158,28 +214,36 @@ def test_read_principal_has_server_side_write_and_read_limits(monkeypatch):
     monkeypatch.setenv("CLICKHOUSE_DATABASE", database)
     monkeypatch.setenv("CLICKHOUSE_READ_USERNAME", username)
     monkeypatch.setenv("CLICKHOUSE_READ_PASSWORD", "synthetic-read-password-with-32-bytes")
-    monkeypatch.setenv("ANALYTICS_QUERY_MAX_ROWS_TO_READ", "1")
+    monkeypatch.setenv("ANALYTICS_QUERY_MAX_ROWS_TO_READ", "100")
+    monkeypatch.setenv("ANALYTICS_JWT_SECRET", "synthetic-stage11-signing-key-with-32-bytes")
+    monkeypatch.setenv("ANALYTICS_THROTTLE_PER_MINUTE", "1000")
     settings = Settings()
     writer = ClickHouseStore(settings)
+    redis_client = Redis.from_url(settings.redis_events_url, decode_responses=True)
     try:
         writer.migrate()
         writer.insert_events([fact("subscription.created", "01-01", subscription_id=index, customer_id=index) for index in (1, 2)])
-        reader = clickhouse_connect.get_client(
-            host="127.0.0.1", port=58123, username=username,
-            password=settings.clickhouse_read_password, database=database,
-        )
-        try:
+        parsed = urlparse(settings.clickhouse_url)
+        assert parsed.hostname and (parsed.port or (8443 if parsed.scheme == "https" else 8123))
+        app = create_app(settings=settings, redis_client=redis_client)
+        with TestClient(app) as client:
+            assert client.get("/health/").status_code == 200
+            query = {"from": "2026-01-01", "to": "2026-02-01", "currency": "USD"}
+            assert client.get("/v1/overview", params=query, headers=auth(role="read_write")).status_code == 200
             with pytest.raises(DatabaseError):
-                reader.command("TRUNCATE TABLE billing_events")
+                app.state.store.client.command("TRUNCATE TABLE billing_events")
             with pytest.raises(DatabaseError):
-                reader.query("SELECT event_id FROM billing_events FINAL")
+                app.state.store.client.query("SELECT event_id FROM billing_events FINAL SETTINGS max_rows_to_read=101")
             with pytest.raises(DatabaseError):
-                reader.query("SELECT event_id FROM billing_events FINAL SETTINGS max_rows_to_read=0")
-        finally:
-            reader.close()
+                app.state.store.client.query("SELECT 1 SETTINGS max_execution_time=6")
+            with pytest.raises(DatabaseError):
+                app.state.store.client.query("SELECT 1 SETTINGS max_result_rows=10001")
+            with pytest.raises(DatabaseError):
+                app.state.store.client.query("SELECT 1 SETTINGS result_overflow_mode='break'")
     finally:
         writer.client.command(f"DROP USER IF EXISTS `{username}`", use_database=False)
         writer.client.command(f"DROP ROLE IF EXISTS `analytics_reader_{database}`", use_database=False)
         writer.client.command(f"DROP ROLE IF EXISTS `analytics_writer_{database}`", use_database=False)
         writer.client.command(f"DROP DATABASE IF EXISTS `{database}`", use_database=False)
         writer.close()
+        redis_client.close()

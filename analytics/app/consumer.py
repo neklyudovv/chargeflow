@@ -1,6 +1,7 @@
 import json
 import logging
 import socket
+from pathlib import Path
 
 from jsonschema import ValidationError
 from redis import Redis
@@ -64,19 +65,22 @@ class Consumer:
         }, separators=(",", ":"))
         if len(envelope.encode()) > MAX_PAYLOAD_BYTES:
             envelope = ""
-        pipeline = self.redis.pipeline(transaction=True)
-        pipeline.xadd(DLQ, {"source_id": message_id, "reason": type(error).__name__, "envelope": envelope}, maxlen=MAX_DLQ, approximate=True)
-        pipeline.xack(STREAM, GROUP, message_id)
-        pipeline.execute()
+        self.redis.eval(
+            "local id=redis.call('XADD',KEYS[2],'MAXLEN','~',ARGV[3],'*','source_id',ARGV[4],'reason',ARGV[5],'envelope',ARGV[6]); "
+            "redis.call('XACK',KEYS[1],ARGV[1],ARGV[2]); return id",
+            2, STREAM, DLQ, GROUP, message_id, MAX_DLQ, message_id, type(error).__name__, envelope,
+        )
 
     def process_messages(self, messages):
         valid = []
         valid_ids = []
         for message_id, fields in messages[:MAX_BATCH]:
             try:
-                valid.append(self._decode(fields))
+                event = self._decode(fields)
+                self.store.validate_event(event)
+                valid.append(event)
                 valid_ids.append(message_id)
-            except (KeyError, TypeError, ValueError, json.JSONDecodeError, ValidationError) as exc:
+            except (ArithmeticError, KeyError, TypeError, ValueError, json.JSONDecodeError, ValidationError) as exc:
                 if self._delivery_count(message_id) > 5:
                     self._dead_letter(message_id, fields, exc)
                 else:
@@ -96,19 +100,28 @@ class Consumer:
             processed += self.process_messages(incoming[0][1])
         return processed
 
+    def record_heartbeat(self, path):
+        if not self.store.ping() or not self.redis.ping():
+            raise RuntimeError("analytics dependencies are unavailable")
+        Path(path).touch()
+
 
 def main():
     settings = Settings()
     if not settings.redis_events_url:
         raise RuntimeError("REDIS_EVENTS_URL is required")
     store = ClickHouseStore(settings)
-    redis_client = Redis.from_url(settings.redis_events_url, decode_responses=True, socket_connect_timeout=5, socket_timeout=10)
-    consumer = Consumer(redis_client, store, consumer_name=socket.gethostname())
+    redis_client = None
     try:
+        redis_client = Redis.from_url(settings.redis_events_url, decode_responses=True, socket_connect_timeout=5, socket_timeout=10)
+        consumer = Consumer(redis_client, store, consumer_name=socket.gethostname())
+        consumer.record_heartbeat(settings.consumer_heartbeat_path)
         while True:
             consumer.run_once()
+            consumer.record_heartbeat(settings.consumer_heartbeat_path)
     finally:
-        redis_client.close()
+        if redis_client is not None:
+            redis_client.close()
         store.close()
 
 

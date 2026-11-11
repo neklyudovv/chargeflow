@@ -1,17 +1,20 @@
-import json
 import re
-from datetime import datetime, timezone
-from decimal import Decimal
+import json
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlparse
 
 import clickhouse_connect
+
+from .queries import AnalyticsQueries
 
 
 COLUMNS = [
     "event_id", "event_type", "schema_version", "organization_id", "occurred_at",
     "customer_id", "subscription_id", "plan_id", "invoice_id", "payment_attempt_id",
     "amount", "currency", "mrr_delta", "movement_type", "status", "payload",
+    "is_recovery", "decline_reason", "attempts_to_success", "canceled_reason",
 ]
 
 
@@ -19,14 +22,17 @@ class ClickHouseStore:
     def __init__(self, settings, readonly=False):
         self.settings = settings
         self.readonly = readonly
+        if not settings.clickhouse_url:
+            raise ValueError("CLICKHOUSE_URL is required")
         self.client = self._connect(settings.clickhouse_database if readonly else "default")
+        self.queries = AnalyticsQueries(self.client)
 
     def _connect(self, database):
         parsed = urlparse(self.settings.clickhouse_url)
         username = self.settings.clickhouse_read_username if self.readonly else self.settings.clickhouse_username
         password = self.settings.clickhouse_read_password if self.readonly else self.settings.clickhouse_password
         return clickhouse_connect.get_client(
-            host=parsed.hostname or "127.0.0.1",
+            host=parsed.hostname,
             port=parsed.port or (8443 if parsed.scheme == "https" else 8123),
             secure=parsed.scheme == "https",
             username=username,
@@ -51,8 +57,10 @@ class ClickHouseStore:
         self.client.command(f"CREATE DATABASE IF NOT EXISTS `{database}`")
         self.client.close()
         self.client = self._connect(database)
-        migration = Path(__file__).parents[1] / "clickhouse" / "migrations" / "001_billing_events.sql"
-        self.client.command(migration.read_text())
+        self.queries = AnalyticsQueries(self.client)
+        migrations = Path(__file__).parents[1] / "clickhouse" / "migrations"
+        for migration in sorted(migrations.glob("*.sql")):
+            self.client.command(migration.read_text())
         read_username = self.settings.clickhouse_read_username
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", read_username):
             raise ValueError("invalid ClickHouse username")
@@ -69,54 +77,62 @@ class ClickHouseStore:
             )
             self.client.command(
                 f"ALTER USER `{read_username}` IDENTIFIED WITH sha256_password BY {{password:String}} SETTINGS "
-                f"readonly = 1, max_execution_time = {self.settings.query_max_execution_time} MAX {self.settings.query_max_execution_time}, "
+                f"readonly = 1 CONST, max_execution_time = {self.settings.query_max_execution_time} MAX {self.settings.query_max_execution_time}, "
                 f"max_rows_to_read = {self.settings.query_max_rows_to_read} MAX {self.settings.query_max_rows_to_read}, "
                 f"max_result_rows = {self.settings.query_max_result_rows} MAX {self.settings.query_max_result_rows}, "
-                "result_overflow_mode = 'throw'",
+                "result_overflow_mode = 'throw' CONST",
                 parameters={"password": self.settings.clickhouse_read_password},
             )
             self.client.command(f"GRANT `{reader_role}` TO `{read_username}`")
 
+    def _row(self, event):
+        payload = event["payload"]
+        occurred_at = datetime.fromisoformat(event["occurred_at"].replace("Z", "+00:00"))
+        if occurred_at.tzinfo is None or not 1900 <= occurred_at.year <= 2299:
+            raise ValueError("event timestamp is outside ClickHouse range")
+        ids = [
+            event["organization_id"], payload.get("customer_id", 0), payload.get("subscription_id", 0),
+            payload.get("plan_id", 0), payload.get("invoice_id", 0), payload.get("payment_attempt_id", 0),
+        ]
+        if any(isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 2 ** 64 for value in ids):
+            raise ValueError("event identifier is outside ClickHouse range")
+        values = [Decimal(str(payload.get("amount", payload.get("total", "0")))), Decimal(str(payload.get("mrr_delta", "0")))]
+        normalized = []
+        for value in values:
+            try:
+                candidate = value.quantize(Decimal("0.0001"))
+            except InvalidOperation:
+                raise ValueError("event money is outside ClickHouse range")
+            if not value.is_finite() or value != candidate or abs(candidate) >= Decimal("100000000000000"):
+                raise ValueError("event money is outside ClickHouse range")
+            normalized.append(candidate)
+        values = normalized
+        schema_version = event["schema_version"]
+        if isinstance(schema_version, bool) or not isinstance(schema_version, int) or not 0 <= schema_version < 2 ** 8:
+            raise ValueError("schema version is outside ClickHouse range")
+        attempts = payload.get("attempts_to_success", 0)
+        if isinstance(attempts, bool) or not isinstance(attempts, int) or not 0 <= attempts < 2 ** 16:
+            raise ValueError("attempt count is outside ClickHouse range")
+        return [
+            event["event_id"], event["event_type"], event["schema_version"], event["organization_id"], occurred_at,
+            int(payload.get("customer_id", 0)), int(payload.get("subscription_id", 0)), int(payload.get("plan_id", 0)),
+            int(payload.get("invoice_id", 0)), int(payload.get("payment_attempt_id", 0)), values[0], payload.get("currency", ""),
+            values[1], payload.get("movement_type", "none"), payload.get("status", ""),
+            json.dumps(payload, separators=(",", ":"), sort_keys=True), int(payload.get("is_recovery", False)),
+            payload.get("provider_response", {}).get("status", ""), attempts, payload.get("canceled_reason", ""),
+        ]
+
+    def validate_event(self, event):
+        self._row(event)
+
     def insert_events(self, events):
-        rows = []
-        for event in events:
-            payload = event["payload"]
-            rows.append([
-                event["event_id"], event["event_type"], event["schema_version"], event["organization_id"],
-                datetime.fromisoformat(event["occurred_at"].replace("Z", "+00:00")),
-                int(payload.get("customer_id", 0)), int(payload.get("subscription_id", 0)),
-                int(payload.get("plan_id", 0)), int(payload.get("invoice_id", 0)),
-                int(payload.get("payment_attempt_id", 0)),
-                Decimal(str(payload.get("amount", payload.get("total", "0")))), payload.get("currency", ""),
-                Decimal(str(payload.get("mrr_delta", "0"))), payload.get("movement_type", "none"),
-                payload.get("status", ""), json.dumps(payload, separators=(",", ":"), sort_keys=True),
-            ])
+        rows = [self._row(event) for event in events]
         if rows:
             self.client.insert(f"`{self.settings.clickhouse_database}`.billing_events", rows, column_names=COLUMNS)
 
-    def facts(self, organization_id, currency, before):
-        result = self.client.query(
-            """SELECT event_id, event_type, occurred_at, customer_id, subscription_id,
-                      plan_id, invoice_id, payment_attempt_id, amount, mrr_delta,
-                      movement_type, status, payload
-               FROM billing_events FINAL
-               WHERE organization_id = {organization_id:UInt64}
-                 AND currency = {currency:String}
-                 AND occurred_at < {before:DateTime64(6)}""",
-            parameters={"organization_id": organization_id, "currency": currency, "before": before},
-        )
-        facts = []
-        for row in result.result_rows:
-            item = dict(zip(["event_id", "event_type", "occurred_at", "customer_id", "subscription_id", "plan_id", "invoice_id", "payment_attempt_id", "amount", "mrr_delta", "movement_type", "status", "payload"], row, strict=True))
-            item["event_id"] = str(item["event_id"])
-            if item["occurred_at"].tzinfo is None:
-                item["occurred_at"] = item["occurred_at"].replace(tzinfo=timezone.utc)
-            item["payload"] = json.loads(item["payload"])
-            facts.append(item)
-        return facts
-
     def ping(self):
-        return self.client.ping()
+        self.client.query(f"SELECT 1 FROM `{self.settings.clickhouse_database}`.billing_events LIMIT 0")
+        return True
 
     def close(self):
         self.client.close()

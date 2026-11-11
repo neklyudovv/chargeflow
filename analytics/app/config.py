@@ -1,11 +1,16 @@
 import os
+import re
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 
 def _positive_int(name, default):
-    value = int(os.environ.get(name, default))
+    try:
+        value = int(os.environ.get(name, default))
+    except ValueError:
+        raise ValueError(f"{name} must be a positive integer") from None
     if value < 1:
-        raise ValueError(f"{name} must be positive")
+        raise ValueError(f"{name} must be a positive integer")
     return value
 
 
@@ -24,9 +29,10 @@ class Settings:
     query_max_execution_time: int = 5
     query_max_rows_to_read: int = 1000000
     query_max_result_rows: int = 10000
+    consumer_heartbeat_path: str = "/tmp/analytics-consumer-heartbeat"
 
     def __init__(self):
-        object.__setattr__(self, "clickhouse_url", os.environ.get("CLICKHOUSE_URL", "http://127.0.0.1:58123"))
+        object.__setattr__(self, "clickhouse_url", os.environ.get("CLICKHOUSE_URL", ""))
         object.__setattr__(self, "clickhouse_username", os.environ.get("CLICKHOUSE_USERNAME", "default"))
         object.__setattr__(self, "clickhouse_password", os.environ.get("CLICKHOUSE_PASSWORD", ""))
         object.__setattr__(self, "clickhouse_database", os.environ.get("CLICKHOUSE_DATABASE", "analytics"))
@@ -39,3 +45,27 @@ class Settings:
         object.__setattr__(self, "query_max_execution_time", _positive_int("ANALYTICS_QUERY_MAX_EXECUTION_TIME", 5))
         object.__setattr__(self, "query_max_rows_to_read", _positive_int("ANALYTICS_QUERY_MAX_ROWS_TO_READ", 1000000))
         object.__setattr__(self, "query_max_result_rows", _positive_int("ANALYTICS_QUERY_MAX_RESULT_ROWS", 10000))
+        object.__setattr__(self, "consumer_heartbeat_path", os.environ.get("ANALYTICS_CONSUMER_HEARTBEAT_PATH", "/tmp/analytics-consumer-heartbeat"))
+        if self.clickhouse_url:
+            parsed = urlparse(self.clickhouse_url)
+            if (
+                parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username or parsed.password or parsed.query or parsed.fragment
+                or parsed.path not in {"", "/"}
+            ):
+                raise ValueError("CLICKHOUSE_URL must be an HTTP URL")
+            try:
+                parsed.port
+            except ValueError:
+                raise ValueError("CLICKHOUSE_URL has an invalid port") from None
+        for name, value in {
+            "CLICKHOUSE_DATABASE": self.clickhouse_database,
+            "CLICKHOUSE_USERNAME": self.clickhouse_username,
+            "CLICKHOUSE_READ_USERNAME": self.clickhouse_read_username,
+        }.items():
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+                raise ValueError(f"{name} is invalid")
+        if self.clickhouse_url and self.clickhouse_read_username == self.clickhouse_username:
+            raise ValueError("ClickHouse read principal must differ from writer")
+        if not self.consumer_heartbeat_path.startswith("/"):
+            raise ValueError("ANALYTICS_CONSUMER_HEARTBEAT_PATH must be absolute")
