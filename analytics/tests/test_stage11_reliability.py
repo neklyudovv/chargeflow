@@ -123,3 +123,18 @@ def test_dlq_runtime_write_error_does_not_ack_original(stack):
     with pytest.raises(RedisError):
         consumer.process_messages([(message_id, {'payload': 'not-json'})])
     assert redis.xpending('chargeflow:events', 'analytics')['pending'] == 1
+
+
+def test_dashboard_can_load_all_metric_routes_concurrently(stack):
+    from concurrent.futures import ThreadPoolExecutor
+    from analytics.tests.test_stage11_acceptance import ROUTES, seed
+
+    store, _, client, _ = stack
+    seed(store)
+    query = {'from': '2026-01-01', 'to': '2026-02-01', 'currency': 'USD'}
+    def load(route):
+        response = client.get('/v1/' + route, params=query, headers=auth())
+        return route, response.status_code
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        results = list(pool.map(load, ROUTES))
+    assert all(status == 200 for _, status in results), results
