@@ -153,3 +153,22 @@ def test_partial_signup_month_keeps_retention_denominator_consistent(stack):
     cohort = response.json()['data'][0]
     assert cohort['size'] == 1
     assert cohort['cells'][0] == {'month': 0, 'retained': 1, 'rate': 1}
+
+
+def test_contract_nullable_cancellation_reason_does_not_block_the_batch(stack):
+    import json
+    from analytics.app.consumer import Consumer
+
+    store, redis, _, _ = stack
+    consumer = Consumer(redis, store, consumer_name='nullable-cancellation')
+    events = [
+        fact('invoice.canceled', '01-01', status='canceled', canceled_reason=None),
+        fact('payment.succeeded', '01-02', status='success', is_recovery=False),
+    ]
+    for event in events:
+        redis.xadd('chargeflow:events', {
+            key: json.dumps(value) if key == 'payload' else str(value) for key, value in event.items()
+        })
+    consumer.run_once(block_ms=1)
+    assert redis.xpending('chargeflow:events', 'analytics')['pending'] == 0
+    assert store.client.query('SELECT count() FROM billing_events FINAL').result_rows[0][0] == 2
