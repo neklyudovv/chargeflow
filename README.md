@@ -201,6 +201,8 @@ python -c "import secrets; print(secrets.token_hex(32))"
 
 Generate a separate value for each of `DJANGO_SECRET_KEY`, `WEBHOOK_SECRET`, `POSTGRES_PASSWORD`, `ANALYTICS_JWT_SECRET`, `CLICKHOUSE_PASSWORD` and `CLICKHOUSE_READ_PASSWORD`, and fill them in `.env`. The JWT secret must be at least 32 bytes. Keep `CLICKHOUSE_USERNAME` and `CLICKHOUSE_READ_USERNAME` distinct; only the writer may migrate or insert, while the API account is read-only with server-side time, scan and result limits. Empty secrets and known placeholders are rejected. Set `DJANGO_ALLOWED_HOSTS` for the deployment. `PAYMENT_FAILURE_RATE` controls the mock provider; it defaults to zero and Compose does not override it.
 
+Analytics request throttling and ClickHouse query ceilings use `ANALYTICS_THROTTLE_PER_MINUTE` and the three `ANALYTICS_QUERY_MAX_*` settings in `.env.example`. The consumer heartbeat path defaults to `/tmp/analytics-consumer-heartbeat`; keep that default under Compose because its health check reads the same path.
+
 ```bash
 docker compose up --build --wait
 ```
@@ -282,7 +284,7 @@ The nine analytics resources are:
 | `churn` | lost recurring customers divided by opening recurring customers and lost MRR divided by opening MRR; a customer is lost only when its last recurring subscription is lost; voluntary and non-payment cancellations are separate; zero opening denominators return 0 |
 | `payments/health` | actual attempt successes/failures, daily success fraction, decline counts and attempts to successful invoice payment; recovery rate is unique invoices whose first failure is in `[from,to)` and that recover by `to`, divided by all unique invoices in that first-failure cohort; recovered amount sums all `is_recovery` successes inside the selected window even when first failure predates it; latest overdue MRR is at risk |
 | `plans/breakdown` | collected revenue, live recurring subscribers and current MRR by plan |
-| `cohorts/retention` | subscription signup-month size and month-end retention; future or unobserved cells are null, and trials are not treated as paid |
+| `cohorts/retention` | subscription signup-month size and month-end retention for subscriptions created inside the exact selected `[from,to)` range; future or unobserved cells are null, and trials are not treated as paid |
 
 All rates are fractions from 0 to 1; the dashboard formats them as percentages. All monetary values are decimal strings, never binary floats. MRR normalizes day, week, month and year prices into a monthly amount. MRR and subscription state use facts before `from` to establish the opening state. Currency is always filtered before aggregation; no FX conversion or cross-currency sum is performed. ClickHouse views and SQL queries perform history aggregation; the API does not load raw event history into Python to calculate metrics.
 
@@ -329,7 +331,7 @@ docker compose exec backend python manage.py reconcile_analytics
 docker compose up -d analytics-api dashboard
 ```
 
-The stream retains approximately one million entries. Before rebuilding more retained facts than that budget, either increase the stream budget above the ledger count or use a reviewed bounded procedure that pauses the publisher and waits for consumer-group lag to return to zero between ledger ranges. Do not run an unthrottled full replay that can trim entries before the consumer reads them; prove ledger and ClickHouse counts before reopening the API.
+Backfill applies built-in backpressure before every batch of at most 500 facts. It waits until the analytics consumer group's lag plus pending count is at most `ANALYTICS_REPLAY_MAX_BACKLOG`, failing clearly when the group is missing, its state is indeterminate, or the backlog does not drain within `ANALYTICS_REPLAY_WAIT_SECONDS`. Start the consumer before backfill; after a bounded-wait failure, restore consumer progress and rerun the same command because event IDs and timestamps are stable. Before declaring a rebuild complete, wait for both group lag and pending count to reach zero, run reconciliation, and prove ledger and ClickHouse counts before reopening the API.
 
 For a code rollback, back up PostgreSQL, keep the new application image, stop all updated processes, and ensure only infrastructure is healthy. Reverse the additive archive migration to `0003_notification_fanout_state` with dependencies disabled, then restore the previous code. This removes the analytics ledger and cannot restore history that the outbox had already pruned:
 

@@ -449,6 +449,8 @@ class AnalyticsQueries:
                                     AND event_type = 'subscription.created'
                                     AND occurred_at >= {{cohort:DateTime64(6)}}
                                     AND occurred_at < {{cohort_end:DateTime64(6)}}
+                                    AND occurred_at >= {{start:DateTime64(6)}}
+                                    AND occurred_at < {{end:DateTime64(6)}}
                               )
                               AND occurred_at < {{boundary:DateTime64(6)}}
                             GROUP BY subscription_id
@@ -460,6 +462,8 @@ class AnalyticsQueries:
                             year=cohort.year + cohort.month // 12,
                             month=cohort.month % 12 + 1,
                         ),
+                        "start": start,
+                        "end": end,
                         "boundary": boundary,
                     },
                 ).result_rows[0][0]
