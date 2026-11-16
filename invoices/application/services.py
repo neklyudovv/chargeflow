@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
 
+from events.billing import invoice_event
 from invoices.domain.models import Invoice, InvoiceLine, InvoiceStatus
 from subscriptions.domain.models import CancellationReason, Subscription, SubscriptionStatus
 
@@ -40,6 +41,7 @@ class InvoiceService:
             amount=subscription.plan.price,
         )
         invoice.transition_to(InvoiceStatus.ISSUED)
+        invoice_event(invoice, "invoice.issued", dunning_attempt=invoice.attempt_count)
         # local import: payments.application.services imports this module
         from payments.tasks import charge_invoice
         transaction.on_commit(lambda: charge_invoice.delay(invoice.pk))
@@ -52,6 +54,7 @@ class InvoiceService:
         if invoice.status == InvoiceStatus.PAID:
             return
         invoice.transition_to(InvoiceStatus.PAID)
+        invoice_event(invoice, "invoice.paid", attempts_to_success=invoice.attempt_count)
         invoice.next_retry_at = None
         invoice.save(update_fields=["next_retry_at", "updated_at"])
 
@@ -64,6 +67,7 @@ class InvoiceService:
         if invoice.status != InvoiceStatus.ISSUED:
             return
         invoice.transition_to(InvoiceStatus.FAILED)
+        invoice_event(invoice, "invoice.failed", dunning_attempt=max(0, invoice.attempt_count - 1))
 
     @staticmethod
     @transaction.atomic
@@ -124,6 +128,7 @@ class InvoiceService:
         )
         for invoice in open_invoices:
             invoice.transition_to(InvoiceStatus.CANCELED)
+            invoice_event(invoice, "invoice.canceled", canceled_reason=subscription.canceled_reason)
             invoice.next_retry_at = None
             invoice.save(update_fields=["next_retry_at", "updated_at"])
 
@@ -134,6 +139,7 @@ class InvoiceService:
         if invoice.status != InvoiceStatus.FAILED:
             return
         invoice.transition_to(InvoiceStatus.OVERDUE)
+        invoice_event(invoice, "invoice.overdue")
 
     @staticmethod
     @transaction.atomic
@@ -143,6 +149,7 @@ class InvoiceService:
         if invoice.status != InvoiceStatus.FAILED:
             return
         invoice.transition_to(InvoiceStatus.ISSUED)
+        invoice_event(invoice, "invoice.issued", dunning_attempt=invoice.attempt_count)
         invoice.next_retry_at = None
         invoice.save(update_fields=["next_retry_at", "updated_at"])
         from payments.tasks import charge_invoice

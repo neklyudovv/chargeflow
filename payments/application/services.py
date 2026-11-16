@@ -4,6 +4,7 @@ from logging import getLogger
 from django.db import IntegrityError, connection, transaction
 
 from accounts.models import Organization
+from events.billing import payment_event
 from invoices.application.services import InvoiceService
 from invoices.domain.models import PAYABLE_INVOICE_STATUSES, Invoice, InvoiceStatus
 from payments.application.gateway import ChargeRequest
@@ -254,6 +255,8 @@ class PaymentService:
             payment.save(
                 update_fields=["status", "provider_response", "provider_charge_id"]
             )
+            recovered = invoice.first_failed_at is not None or invoice.status in (InvoiceStatus.FAILED, InvoiceStatus.OVERDUE)
+            payment_event(payment, subscription, "payment.succeeded", is_recovery=recovered)
             InvoiceService.mark_paid(invoice)
             SubscriptionService.reactivate(subscription)
             return
@@ -262,6 +265,8 @@ class PaymentService:
         payment.save(
             update_fields=["status", "provider_response", "provider_charge_id"]
         )
+        public_status = "declined" if provider_response.get("status") == "declined" else "failed"
+        payment_event(payment, subscription, "payment.failed", provider_response={"status": public_status})
         if (
             invoice.status in PAYABLE_INVOICE_STATUSES
             and subscription.status != SubscriptionStatus.CANCELED

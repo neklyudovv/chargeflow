@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Billing integration event v1",
+  "type": "object",
+  "required": ["event_id", "event_type", "schema_version", "organization_id", "occurred_at", "payload"],
+  "properties": {
+    "event_id": {"type": "string", "format": "uuid"},
+    "event_type": {"type": "string"},
+    "schema_version": {"const": 1},
+    "organization_id": {"$ref": "#/$defs/id"},
+    "occurred_at": {"$ref": "#/$defs/time"},
+    "payload": {"$ref": "#/$defs/billing"}
+  },
+  "oneOf": [
+    {"properties": {"event_type": {"const": "subscription.created"}, "payload": {"$ref": "#/$defs/subscription"}}},
+    {"properties": {"event_type": {"const": "subscription.activated"}, "payload": {"$ref": "#/$defs/subscription"}}},
+    {"properties": {"event_type": {"const": "subscription.renewed"}, "payload": {"$ref": "#/$defs/subscription"}}},
+    {"properties": {"event_type": {"const": "subscription.overdue"}, "payload": {
+      "$ref": "#/$defs/subscription", "required": ["at_risk_mrr"], "properties": {"at_risk_mrr": {"$ref": "#/$defs/money"}}
+    }}},
+    {"properties": {"event_type": {"const": "subscription.canceled"}, "payload": {
+      "$ref": "#/$defs/subscription", "required": ["canceled_at", "canceled_reason"],
+      "properties": {"canceled_at": {"$ref": "#/$defs/time"}, "canceled_reason": {"enum": ["voluntary", "non_payment"]}}
+    }}},
+    {"properties": {"event_type": {"enum": ["invoice.issued", "invoice.failed"]}, "payload": {
+      "$ref": "#/$defs/invoice", "required": ["dunning_attempt"],
+      "properties": {"dunning_attempt": {"type": "integer", "minimum": 0}}
+    }}},
+    {"properties": {"event_type": {"const": "invoice.paid"}, "payload": {
+      "$ref": "#/$defs/invoice", "required": ["attempts_to_success"],
+      "properties": {"attempts_to_success": {"type": "integer", "minimum": 0}}
+    }}},
+    {"properties": {"event_type": {"const": "invoice.canceled"}, "payload": {
+      "$ref": "#/$defs/invoice", "required": ["canceled_reason"],
+      "properties": {"canceled_reason": {"enum": ["voluntary", "non_payment", null]}}
+    }}},
+    {"properties": {"event_type": {"const": "invoice.overdue"}, "payload": {"$ref": "#/$defs/invoice"}}},
+    {"properties": {"event_type": {"const": "payment.succeeded"}, "payload": {
+      "$ref": "#/$defs/payment", "required": ["is_recovery"], "properties": {"is_recovery": {"type": "boolean"}}
+    }}},
+    {"properties": {"event_type": {"const": "payment.failed"}, "payload": {
+      "$ref": "#/$defs/payment", "required": ["provider_response"], "properties": {"provider_response": {
+        "type": "object", "required": ["status"], "additionalProperties": false,
+        "properties": {"status": {"enum": ["declined", "failed"]}}
+      }}
+    }}}
+  ],
+  "$defs": {
+    "id": {"type": "integer", "minimum": 1},
+    "time": {"type": "string", "format": "date-time"},
+    "money": {"type": "string", "pattern": "^-?[0-9]+([.][0-9]+)?$"},
+    "billing": {
+      "type": "object",
+      "required": ["subscription_id", "customer_id", "plan_id", "currency", "status"],
+      "properties": {
+        "subscription_id": {"$ref": "#/$defs/id"}, "customer_id": {"$ref": "#/$defs/id"},
+        "plan_id": {"$ref": "#/$defs/id"}, "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+        "status": {"type": "string"}
+      }
+    },
+    "subscription": {
+      "required": ["started_at", "current_period_start", "current_period_end", "movement_type", "mrr_delta"],
+      "properties": {
+        "started_at": {"$ref": "#/$defs/time"}, "current_period_start": {"$ref": "#/$defs/time"},
+        "current_period_end": {"$ref": "#/$defs/time"}, "mrr_delta": {"$ref": "#/$defs/money"},
+        "movement_type": {"enum": ["new", "none", "reactivation", "churn"]}
+      }
+    },
+    "invoice": {
+      "required": ["invoice_id", "total", "period_start", "period_end"],
+      "properties": {
+        "invoice_id": {"$ref": "#/$defs/id"}, "total": {"$ref": "#/$defs/money"},
+        "period_start": {"$ref": "#/$defs/time"}, "period_end": {"$ref": "#/$defs/time"}
+      }
+    },
+    "payment": {
+      "required": ["invoice_id", "payment_attempt_id", "provider", "amount"],
+      "properties": {
+        "invoice_id": {"$ref": "#/$defs/id"}, "payment_attempt_id": {"$ref": "#/$defs/id"},
+        "provider": {"type": "string"}, "amount": {"$ref": "#/$defs/money"}
+      }
+    }
+  }
+}
