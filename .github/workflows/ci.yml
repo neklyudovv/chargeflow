@@ -272,6 +272,8 @@ jobs:
           cat "$RUNNER_TEMP/stage11-dashboard.env" >> "$GITHUB_ENV"
       - name: Verify analytics and loopback SMTP
         run: python scripts/compose_smoke.py
+      - name: Verify clean ClickHouse reconciliation
+        run: docker compose exec -T backend python scripts/e2e_analytics.py
       - name: Run dashboard browser journey
         working-directory: dashboard
         run: |
