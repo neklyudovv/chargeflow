@@ -304,7 +304,17 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_SOFT_TIME_LIMIT = 600
 CELERY_TASK_TIME_LIMIT = 900
 
+REDIS_EVENTS_URL = os.environ.get("REDIS_EVENTS_URL", "").strip()
+
 CELERY_BEAT_SCHEDULE = {
+    "publish-outbox": {
+        "task": "events.tasks.publish_outbox",
+        "schedule": 5.0,
+    },
+    "prune-outbox": {
+        "task": "events.tasks.prune_outbox",
+        "schedule": crontab(hour=2, minute=45),
+    },
     "run-dunning-hourly": {
         "task": "invoices.tasks.run_dunning",
         "schedule": crontab(minute=0),
