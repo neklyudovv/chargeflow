@@ -70,7 +70,7 @@ State changes are direct service calls inside one `@transaction.atomic` block, e
 
 Services write external billing events to the outbox in the transaction that changes the subscription, invoice or payment. The organization event log can show a committed change even while Redis is offline.
 
-Each v1 outbox event is archived in the same transaction as an immutable analytics fact. The relay publishes the original event identity to the dedicated `redis_events` stream. The analytics consumer inserts it idempotently into ClickHouse; all metric queries read deduplicated facts. Analytics outages never block billing transactions or the billing workers.
+Each v1 outbox event is archived in the same transaction as an immutable analytics fact. The relay publishes the original event identity to the dedicated `redis_events` stream. The analytics consumer inserts it idempotently into ClickHouse; all metric queries read deduplicated facts. Core billing transactions commit independently of analytics. Scheduled relay and reconciliation work performs external I/O in the batch worker and may wait up to its configured bounded timeouts during an analytics outage.
 
 ### 3. Background Jobs (Celery + Redis)
 
@@ -199,7 +199,7 @@ cp .env.example .env
 python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Generate a separate value for each of `DJANGO_SECRET_KEY`, `WEBHOOK_SECRET`, `POSTGRES_PASSWORD`, `ANALYTICS_JWT_SECRET`, `CLICKHOUSE_PASSWORD` and `CLICKHOUSE_READ_PASSWORD`, and fill them in `.env`. The JWT secret must be at least 32 bytes. Keep `CLICKHOUSE_USERNAME` and `CLICKHOUSE_READ_USERNAME` distinct; only the writer may migrate or insert, while the API account is read-only with server-side time, scan and result limits. Empty secrets and known placeholders are rejected. Set `DJANGO_ALLOWED_HOSTS` for the deployment. `PAYMENT_FAILURE_RATE` controls the mock provider; it defaults to zero and Compose does not override it.
+Generate a separate value for each of `DJANGO_SECRET_KEY`, `WEBHOOK_SECRET`, `POSTGRES_PASSWORD`, `ANALYTICS_JWT_SECRET`, `CLICKHOUSE_PASSWORD` and `CLICKHOUSE_READ_PASSWORD`, and fill them in `.env`. The JWT secret must be at least 32 bytes and is passed only to the backend token issuer and analytics API verifier. Analytics migration and consumer processes do not receive it, and every analytics container uses an explicit environment allowlist rather than inheriting core application secrets. Keep `CLICKHOUSE_USERNAME` and `CLICKHOUSE_READ_USERNAME` distinct; only the writer may migrate or insert, while the API account is read-only with server-side time, scan and result limits. Empty required secrets and known placeholders are rejected. Set `DJANGO_ALLOWED_HOSTS` for the deployment. `PAYMENT_FAILURE_RATE` controls the mock provider; it defaults to zero and Compose does not override it.
 
 Analytics request throttling and ClickHouse query ceilings use `ANALYTICS_THROTTLE_PER_MINUTE` and the three `ANALYTICS_QUERY_MAX_*` settings in `.env.example`. The consumer heartbeat path defaults to `/tmp/analytics-consumer-heartbeat`; keep that default under Compose because its health check reads the same path.
 

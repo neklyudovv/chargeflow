@@ -74,7 +74,7 @@ class Settings:
             and self.clickhouse_read_username == self.clickhouse_username
         ):
             raise ValueError("ClickHouse read principal must differ from writer")
-        if self.clickhouse_url and (
+        if self.analytics_jwt_secret and (
             len(self.analytics_jwt_secret.encode()) < 32
             or self.analytics_jwt_secret.lower().startswith(PLACEHOLDER_PREFIXES)
         ):

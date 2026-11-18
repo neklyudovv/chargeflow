@@ -279,6 +279,14 @@ def test_configured_api_connection_failure_is_sanitized(monkeypatch):
     assert "secret detail" not in str(exc_info.value)
 
 
+def test_only_api_requires_the_analytics_signing_secret(monkeypatch):
+    monkeypatch.setenv("ANALYTICS_JWT_SECRET", "")
+    settings = Settings()
+    assert settings.analytics_jwt_secret == ""
+    with pytest.raises(ValueError, match="must be configured for the analytics API"):
+        create_app(settings=settings)
+
+
 @pytest.mark.parametrize("readonly", [False, True])
 def test_store_requires_only_the_active_principal(monkeypatch, readonly):
     active_user = "CLICKHOUSE_READ_USERNAME" if readonly else "CLICKHOUSE_USERNAME"

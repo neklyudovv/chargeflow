@@ -23,15 +23,14 @@ x-analytics: &analytics
   build:
     context: .
     dockerfile: analytics/Dockerfile
-  env_file:
-    - .env
-  environment:
-    CLICKHOUSE_URL: http://clickhouse:8123
-    CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
-    REDIS_EVENTS_URL: redis://redis_events:6379/0
-    ANALYTICS_REDIS_URL: redis://redis:6379/2
-    ANALYTICS_JWT_SECRET: ${ANALYTICS_JWT_SECRET:?set ANALYTICS_JWT_SECRET in .env}
   restart: unless-stopped
+
+x-analytics-query-environment: &analytics-query-environment
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
+  ANALYTICS_QUERY_MAX_EXECUTION_TIME: ${ANALYTICS_QUERY_MAX_EXECUTION_TIME:-5}
+  ANALYTICS_QUERY_MAX_ROWS_TO_READ: ${ANALYTICS_QUERY_MAX_ROWS_TO_READ:-1000000}
+  ANALYTICS_QUERY_MAX_RESULT_ROWS: ${ANALYTICS_QUERY_MAX_RESULT_ROWS:-10000}
 
 services:
   db:
@@ -196,15 +195,11 @@ services:
   analytics-migrate:
     <<: *analytics
     environment:
-      CLICKHOUSE_URL: http://clickhouse:8123
+      <<: *analytics-query-environment
       CLICKHOUSE_USERNAME: ${CLICKHOUSE_USERNAME:?set CLICKHOUSE_USERNAME in .env}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
       CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
       CLICKHOUSE_READ_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
-      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
-      REDIS_EVENTS_URL: redis://redis_events:6379/0
-      ANALYTICS_REDIS_URL: redis://redis:6379/2
-      ANALYTICS_JWT_SECRET: ${ANALYTICS_JWT_SECRET:?set ANALYTICS_JWT_SECRET in .env}
     depends_on:
       clickhouse:
         condition: service_healthy
@@ -214,15 +209,12 @@ services:
   analytics-api:
     <<: *analytics
     environment:
-      CLICKHOUSE_URL: http://clickhouse:8123
-      CLICKHOUSE_USERNAME: ""
-      CLICKHOUSE_PASSWORD: ""
+      <<: *analytics-query-environment
       CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
       CLICKHOUSE_READ_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
-      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
-      REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_REDIS_URL: redis://redis:6379/2
       ANALYTICS_JWT_SECRET: ${ANALYTICS_JWT_SECRET:?set ANALYTICS_JWT_SECRET in .env}
+      ANALYTICS_THROTTLE_PER_MINUTE: ${ANALYTICS_THROTTLE_PER_MINUTE:-60}
     depends_on:
       analytics-migrate:
         condition: service_completed_successfully
@@ -242,12 +234,9 @@ services:
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_USERNAME: ${CLICKHOUSE_USERNAME:?set CLICKHOUSE_USERNAME in .env}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
-      CLICKHOUSE_READ_USERNAME: ""
-      CLICKHOUSE_READ_PASSWORD: ""
       CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
       REDIS_EVENTS_URL: redis://redis_events:6379/0
-      ANALYTICS_REDIS_URL: redis://redis:6379/2
-      ANALYTICS_JWT_SECRET: ${ANALYTICS_JWT_SECRET:?set ANALYTICS_JWT_SECRET in .env}
+      ANALYTICS_CONSUMER_HEARTBEAT_PATH: ${ANALYTICS_CONSUMER_HEARTBEAT_PATH:-/tmp/analytics-consumer-heartbeat}
     depends_on:
       analytics-migrate:
         condition: service_completed_successfully
@@ -255,7 +244,7 @@ services:
         condition: service_healthy
     command: ["python", "-m", "analytics.app.consumer"]
     healthcheck:
-      test: ["CMD", "python", "-c", "from pathlib import Path; import time; p = Path('/tmp/analytics-consumer-heartbeat'); assert p.is_file() and time.time() - p.stat().st_mtime <= 60"]
+      test: ["CMD", "python", "-c", "from os import environ; from pathlib import Path; import time; p = Path(environ['ANALYTICS_CONSUMER_HEARTBEAT_PATH']); assert p.is_file() and time.time() - p.stat().st_mtime <= 60"]
       interval: 15s
       timeout: 5s
       retries: 5

@@ -56,8 +56,6 @@ if ANALYTICS_JWT_SECRET and (
     or ANALYTICS_JWT_SECRET.lower().startswith(('your-', 'change-me', 'changeme', 'replace-me'))
 ):
     raise ImproperlyConfigured("ANALYTICS_JWT_SECRET must be at least 32 bytes and non-placeholder")
-if not DEBUG and os.environ.get("CLICKHOUSE_URL", "").strip() and not ANALYTICS_JWT_SECRET:
-    raise ImproperlyConfigured("ANALYTICS_JWT_SECRET must be configured outside DEBUG")
 
 ALLOWED_HOSTS = [
     h.strip()

@@ -72,6 +72,8 @@ def _csv(data):
 
 def create_app(settings=None, store=None, redis_client=None):
     settings = settings or Settings()
+    if settings.clickhouse_url and not settings.analytics_jwt_secret:
+        raise ValueError("ANALYTICS_JWT_SECRET must be configured for the analytics API")
     supplied_store = store
     supplied_redis = redis_client
 
