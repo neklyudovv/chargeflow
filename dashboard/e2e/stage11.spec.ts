@@ -7,9 +7,9 @@ test('connects to analytics, changes filters and exports without retaining crede
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Billing analytics' })).toBeVisible();
   await expect(page.getByText('Monthly recurring revenue', { exact: true })).toBeVisible();
-  await page.getByLabel('Currency', { exact: true }).selectOption('EUR');
+  await page.getByRole('combobox', { name: 'Currency', exact: true }).selectOption('EUR');
   await expect(page.getByText('Monthly recurring revenue', { exact: true })).toBeVisible();
-  await page.getByLabel('Currency', { exact: true }).selectOption('USD');
+  await page.getByRole('combobox', { name: 'Currency', exact: true }).selectOption('USD');
   await page.getByLabel('From', { exact: true }).fill('2026-01-01');
   await page.getByLabel('To', { exact: true }).fill('2026-02-01');
   await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
