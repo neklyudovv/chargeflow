@@ -126,7 +126,7 @@ decline_reason AS projected_decline_reason,
 attempts_to_success AS projected_attempts_to_success,
 canceled_reason AS projected_canceled_reason
 FROM billing_events FINAL
-WHERE event_id IN ({placeholders})
+WHERE billing_events.event_id IN ({placeholders})
 FORMAT JSONEachRow""",
         {f"param_event_id_{index}": str(fact.event_id) for index, fact in enumerate(facts)},
     )
