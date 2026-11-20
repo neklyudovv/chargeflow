@@ -5,6 +5,7 @@ from rest_framework.routers import SimpleRouter
 
 from accounts.api.views import AcceptInvitationView, ApiKeyViewSet, CustomerViewSet, InvitationViewSet, LoginView, MemberViewSet, MeView, OrganizationViewSet, RegisterView
 from config.health import HealthView
+from events.api.views import EventViewSet
 from invoices.api.views import InvoiceViewSet
 from payments.api.views import PaymentAttemptViewSet, WebhookView
 from plans.api.views import PlanViewSet
@@ -18,6 +19,7 @@ router.register("invitations", InvitationViewSet, basename="invitations")
 router.register("customers", CustomerViewSet, basename="customers")
 router.register("plans", PlanViewSet, basename="plans")
 router.register("subscriptions", SubscriptionViewSet, basename="subscriptions")
+router.register("events", EventViewSet, basename="events")
 router.register("invoices", InvoiceViewSet, basename="invoices")
 router.register("payment-attempts", PaymentAttemptViewSet, basename="payment-attempts")
 
