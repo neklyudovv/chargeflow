@@ -280,7 +280,7 @@ The nine analytics resources are:
 | `revenue/timeseries` | `payment.succeeded` amount once per payment, never invoice and payment together; bucket amount and cumulative amount are decimal currency strings |
 | `mrr/movement` | normalized MRR deltas for new, churn and reactivation; events outside those buckets carry `movement_type=none`; expansion and contraction are not reported because plan changes do not exist |
 | `subscriptions/timeseries` | active, trial, overdue and canceled state at each bucket end, plus new and canceled counts in the bucket |
-| `subscriptions/funnel` | trial signup cohorts converted by their first paid activation before `to`; conversion rate is a fraction from 0 to 1 |
+| `subscriptions/funnel` | trial signup cohorts converted by their first paid-plan activation before `to`; this tracks entry into the paid plan phase, while cash settlement is reported separately; conversion rate is a fraction from 0 to 1 |
 | `churn` | lost recurring customers divided by opening recurring customers and lost MRR divided by opening MRR; a customer is lost only when its last recurring subscription is lost; voluntary and non-payment cancellations are separate; zero opening denominators return 0 |
 | `payments/health` | actual attempt successes/failures, daily success fraction, decline counts and attempts to successful invoice payment; recovery rate is unique invoices whose first failure is in `[from,to)` and that recover by `to`, divided by all unique invoices in that first-failure cohort; recovered amount sums all `is_recovery` successes inside the selected window even when first failure predates it; latest overdue MRR is at risk |
 | `plans/breakdown` | collected revenue, live recurring subscribers and current MRR by plan |
