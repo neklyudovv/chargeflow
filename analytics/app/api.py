@@ -150,7 +150,7 @@ def create_app(settings=None, store=None, redis_client=None):
         return {"status": "ready"}
 
     def endpoint(route):
-        def get_metric(request: Request, org_id: int = Depends(authorize), options: QueryOptions = Depends(query_options)):
+        def get_metric(request: Request, response: Response, org_id: int = Depends(authorize), options: QueryOptions = Depends(query_options)):
             active_store = request.app.state.store
             if active_store is None:
                 raise HTTPException(status_code=503, detail="service unavailable")
@@ -160,8 +160,9 @@ def create_app(settings=None, store=None, redis_client=None):
                 data = active_store.queries.metric(route, org_id, options.currency, start, end, options.interval)
             except Exception:
                 raise HTTPException(status_code=503, detail="service unavailable") from None
+            response.headers["Cache-Control"] = "no-store"
             if options.format == "csv":
-                return Response(_csv(data), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{route.replace("/", "-")}.csv"'})
+                return Response(_csv(data), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{route.replace("/", "-")}.csv"', "Cache-Control": "no-store"})
             return {"currency": options.currency, "from": options.from_date.isoformat(), "to": options.to_date.isoformat(), "data": data}
         return get_metric
 
