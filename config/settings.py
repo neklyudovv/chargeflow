@@ -29,6 +29,16 @@ def required(name, secret=False):
     return value
 
 
+def ranged_int(name, default, minimum, maximum):
+    try:
+        value = int(os.environ.get(name, default))
+    except ValueError:
+        raise ImproperlyConfigured(f'{name} must be an integer') from None
+    if not minimum <= value <= maximum:
+        raise ImproperlyConfigured(f'{name} must be between {minimum} and {maximum}')
+    return value
+
+
 SECRET_KEY = required('DJANGO_SECRET_KEY', secret=True)
 WEBHOOK_SECRET = required('WEBHOOK_SECRET', secret=True)
 DEBUG = os.environ.get('DJANGO_DEBUG', 'False') == 'True'
@@ -59,6 +69,7 @@ INSTALLED_APPS = [
     'invoices',
     'payments',
     'events',
+    'webhooks',
 ]
 
 MIDDLEWARE = [
@@ -247,6 +258,7 @@ SPECTACULAR_SETTINGS = {
         {"name": 'Invoices'},
         {"name": 'Payments'},
         {"name": 'Events'},
+        {"name": 'Outbound webhooks'},
         {"name": 'Provider webhooks'},
     ],
     "SWAGGER_UI_SETTINGS": {"deepLinking": True, "displayRequestDuration": True, "docExpansion": "list", "filter": True, "persistAuthorization": False},
@@ -299,13 +311,39 @@ CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 # charges must not queue behind hourly batches
 CELERY_TASK_DEFAULT_QUEUE = "batch"
-CELERY_TASK_ROUTES = {"payments.tasks.charge_invoice": {"queue": "io"}}
+CELERY_TASK_ROUTES = {
+    "payments.tasks.charge_invoice": {"queue": "io"},
+    "webhooks.tasks.*": {"queue": "webhooks"},
+}
 # with acks_late, prefetching would hold tasks hostage to a slow batch
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_SOFT_TIME_LIMIT = 600
 CELERY_TASK_TIME_LIMIT = 900
 
 REDIS_EVENTS_URL = os.environ.get("REDIS_EVENTS_URL", "").strip()
+
+WEBHOOK_MAX_ATTEMPTS = ranged_int("WEBHOOK_MAX_ATTEMPTS", 5, 1, 10)
+try:
+    WEBHOOK_RETRY_DELAYS = tuple(int(value) for value in os.environ.get(
+        "WEBHOOK_RETRY_DELAYS", "60,300,1800,7200",
+    ).split(","))
+except ValueError:
+    raise ImproperlyConfigured("WEBHOOK_RETRY_DELAYS must be comma-separated seconds") from None
+if (
+    not WEBHOOK_RETRY_DELAYS
+    or any(value < 1 or value > 86400 for value in WEBHOOK_RETRY_DELAYS)
+    or any(left >= right for left, right in zip(WEBHOOK_RETRY_DELAYS, WEBHOOK_RETRY_DELAYS[1:]))
+):
+    raise ImproperlyConfigured("WEBHOOK_RETRY_DELAYS must contain increasing values between 1 and 86400")
+if len(WEBHOOK_RETRY_DELAYS) < WEBHOOK_MAX_ATTEMPTS - 1:
+    raise ImproperlyConfigured("WEBHOOK_RETRY_DELAYS must cover every retry")
+WEBHOOK_IO_TIMEOUT_SECONDS = ranged_int("WEBHOOK_IO_TIMEOUT_SECONDS", 5, 1, 30)
+WEBHOOK_TOTAL_TIMEOUT_SECONDS = ranged_int("WEBHOOK_TOTAL_TIMEOUT_SECONDS", 10, 1, 60)
+if WEBHOOK_TOTAL_TIMEOUT_SECONDS < WEBHOOK_IO_TIMEOUT_SECONDS:
+    raise ImproperlyConfigured("WEBHOOK_TOTAL_TIMEOUT_SECONDS must not be shorter than WEBHOOK_IO_TIMEOUT_SECONDS")
+WEBHOOK_LEASE_SECONDS = ranged_int("WEBHOOK_LEASE_SECONDS", 60, WEBHOOK_TOTAL_TIMEOUT_SECONDS, 300)
+WEBHOOK_BATCH_SIZE = ranged_int("WEBHOOK_BATCH_SIZE", 100, 1, 500)
+WEBHOOK_DELIVERY_RETENTION_DAYS = ranged_int("WEBHOOK_DELIVERY_RETENTION_DAYS", 7, 1, 365)
 
 CELERY_BEAT_SCHEDULE = {
     "publish-outbox": {
@@ -315,6 +353,14 @@ CELERY_BEAT_SCHEDULE = {
     "prune-outbox": {
         "task": "events.tasks.prune_outbox",
         "schedule": crontab(hour=2, minute=45),
+    },
+    "sweep-webhooks": {
+        "task": "webhooks.tasks.sweep_webhooks",
+        "schedule": 10.0,
+    },
+    "prune-webhook-deliveries": {
+        "task": "webhooks.tasks.prune_deliveries",
+        "schedule": crontab(hour=3, minute=0),
     },
     "run-entitlement-boundaries": {
         "task": "subscriptions.tasks.run_entitlement_boundaries",

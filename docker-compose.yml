@@ -73,6 +73,16 @@ services:
       retries: 3
       start_period: 30s
 
+  webhook_worker:
+    <<: *app
+    command: ["celery", "-A", "config", "worker", "-Q", "webhooks", "--hostname=worker@%h", "--loglevel=info"]
+    healthcheck:
+      test: ["CMD", "python", "docker/healthcheck.py", "worker"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+
   celery_beat:
     <<: *app
     command: ["celery", "-A", "config", "beat", "--scheduler=config.scheduler:HealthcheckedScheduler", "--schedule=/app/run/celerybeat-schedule", "--loglevel=info"]

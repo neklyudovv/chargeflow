@@ -1,13 +1,58 @@
-Stage 9 acceptance contract
+# Outbound webhooks
 
-AC1. Project scope applies to endpoints, delivery logs and replay. Human OWNER/ADMIN alone administers endpoints and replays; MEMBER and scoped API keys may read their own project. Anonymous rejected, foreign IDs 404. Generated signing secret returned only at endpoint creation.
-AC2. Fanout creates one delivery per endpoint/event for new, committed, matching project events since endpoint creation. Repeated sweeps do not duplicate; rollback sends nothing; disabled endpoints do not send. No automatic historical backfill.
-AC3. Signed raw JSON is the existing v1 event envelope unchanged. X-Webhook-Signature is t=<unix>,v1=<HMAC-SHA256(secret, timestamp + '.' + raw body)>; stable X-Webhook-Id per delivery and X-Webhook-Event-Id. Only 2xx succeeds; at-least-once, recipient deduplicates IDs; no order guarantee.
-AC4. Durable bounded attempts and configurable exponential retry schedule, with timeout/network/HTTP failures isolated per delivery. DB claim/lease prevents concurrent active attempts; expired claims recover after crash. HTTP runs outside atomic blocks. Failed terminal work can be replayed by an admin without changing delivery/event IDs. Pending/in-flight replay conflicts (409).
-AC5. Periodic sweeper recovers missed enqueue/broker/worker outages and advances independently of REDIS_EVENTS_URL, analytics published_at, or core billing. Already-published events also deliver. New webhook tasks run on a separate webhook queue, Compose worker consumes that queue; ordinary billing cannot queue behind webhook HTTP.
-AC6. Paginated scoped logs expose safe delivery/attempt outcomes without response bodies, raw exception text, signing secret, request credentials. Retention terminal rows/attempts 7 days by completed_at (configurable); unfinished work retained without expiry. Snapshot payload remains linkable by IDs while retained. Existing outbox 7-day pruning must not remove events before fanout; retention must not cause old event re-delivery.
-AC7. Endpoint URLs are public HTTPS only, no userinfo, fragment, ambiguous authority or internal/reserved IPs, validated at configuration and send time. All DNS answers must be globally routable. Pin connection to one validated address while preserving original TLS hostname and certificate verification; don't allow DNS re-resolution at connect. Never follow redirects, never honor environment proxy credentials; bound request time including DNS, connect/read and total execution; do not read response bodies. Use benign fixtures and no external messages in tests.
-AC8. Existing API-v1 explicit serializer/error/pagination/OpenAPI conventions, fail-fast env-derived defaults from config/settings.py, .env.example and short receiver/operations/privacy docs. Migration upgrade/reversal safe for existing core records. No notifications or analytics implementation.
+Chargeflow sends the existing v1 billing-event envelope to project-controlled HTTPS endpoints. Create and manage endpoints at `/api/v1/webhook-endpoints/`; inspect and replay deliveries at `/api/v1/webhook-deliveries/`.
 
-Locked tests: tests/test_outbound_webhooks_acceptance.py. Do not edit after first acceptance commit. Additional focused tests may be separate files. Transport ordinary real HTTP/TLS probe supplements mocks; no exploit development or intrusion rehearsal.
-Privacy decision follows existing stage7/8 event contract: only billing IDs and billing facts already in the event log are sent to project-controlled configured destinations, no new contact/card/provider credential collection. Pending snapshots remain linkable until resolved, terminal snapshots/attempt logs for configurable 7 days; existing outbox retention continues. No response body stored. Documentation must state these effects and that recipient retention is controlled by the business. No new standalone privacy policy is claimed.
+## Receiver contract
+
+Endpoint creation returns `signing_secret` once. Store it securely: later endpoint reads and delivery logs never return it. For each request, verify:
+
+```text
+X-Webhook-Signature: t=<unix timestamp>,v1=<hex digest>
+X-Webhook-Id: <stable delivery UUID>
+X-Webhook-Event-Id: <stable event UUID>
+Content-Type: application/json
+```
+
+The digest is HMAC-SHA256 with the endpoint secret over the ASCII timestamp, a dot, and the exact raw request body. Reject stale timestamps according to the receiver's replay policy, compare digests in constant time, and deduplicate on `X-Webhook-Id` or `X-Webhook-Event-Id` before applying side effects.
+
+The raw JSON body is the event-log envelope without additions or transformations. This example payload is abbreviated; each event retains the fields defined by the event-log schema:
+
+```json
+{"event_id":"c0fc16af-4fdb-400a-8fed-f0672c654e67","event_type":"invoice.paid","schema_version":1,"organization_id":1,"occurred_at":"2030-01-15T12:00:00+00:00","payload":{"invoice_id":42}}
+```
+
+Return any `2xx` status after durable processing. Redirects are failures and are never followed. Delivery is at least once and ordering is not guaranteed. A retry or manual replay keeps both IDs and the body stable.
+
+## Endpoint and replay access
+
+Human project OWNER and ADMIN roles can create, update, disable, and replay endpoints. Project MEMBER roles and scoped API keys can read endpoint metadata and delivery logs. Endpoints cannot be deleted; disable one with `PATCH {"enabled": false}` so retained work and its audit trail remain intact. New endpoints receive only matching events committed after their creation, with no historical backfill.
+
+Only public HTTPS destinations are accepted. User information, fragments, ambiguous authorities, and any DNS answer that is not globally routable are rejected at configuration and delivery time. Delivery pins a validated address while TLS continues to verify the configured hostname. Environment proxies are not used, redirects are not followed, response bodies are not read, and DNS plus network work is bounded by the configured timeouts.
+
+## Operations
+
+The beat sweeper prepares missed fanout and schedules due work independently of Redis event publication. Webhook tasks use the `webhooks` Celery queue; a dedicated Compose worker consumes only that queue while the billing worker consumes `io,batch`. Claims are leased, expired claims recover after worker loss, each failure is isolated, and retries use the configured backoff schedule. A terminal delivery can be replayed by an admin; pending or in-flight work returns `409`.
+
+Disabling an endpoint prevents new claims and replay. A request already claimed by a worker may finish while the disable update is committed.
+
+Configuration is environment-derived:
+
+- `WEBHOOK_MAX_ATTEMPTS` — attempts in one delivery or replay cycle, 1–10
+- `WEBHOOK_RETRY_DELAYS` — comma-separated retry delays in seconds, one per retry
+- `WEBHOOK_IO_TIMEOUT_SECONDS` — per-operation network timeout, 1–30
+- `WEBHOOK_TOTAL_TIMEOUT_SECONDS` — total delivery bound, 1–60
+- `WEBHOOK_LEASE_SECONDS` — worker claim lease, at least the total timeout and at most 300
+- `WEBHOOK_BATCH_SIZE` — maximum due rows scheduled per sweep, 1–500
+- `WEBHOOK_DELIVERY_RETENTION_DAYS` — terminal log retention, 1–365; default 7
+
+Pending and in-flight snapshots do not expire. Terminal deliveries and attempt logs are deleted after the configured retention period. The outbox retains events until fanout has been durably processed, so pruning cannot lose or recreate delivery work.
+
+### Upgrade and rollback
+
+Apply migrations before starting the dedicated webhook worker and beat code. The event migration adds a nullable fanout marker and marks all existing outbox rows processed; this enforces the future-only rule during rollout. The population step has no data reverse because reliably distinguishing pre-upgrade rows later is impossible; reversing the migration removes the marker column. The following webhook migration creates only new tables.
+
+Before rolling back application code, stop beat and the dedicated webhook worker. Reversing the webhook migration removes endpoint and delivery data. Reversing the event migration then removes the fanout marker; export retained logs first if they are required. The billing worker remains independent and continues consuming `io,batch`.
+
+## Data and privacy boundary
+
+Outbound bodies contain only billing IDs and billing facts already present in the project event log. This feature adds no contact, card, or provider credential data. Logs store status codes and bounded outcome labels, never response bodies, raw exception text, signing secrets, or request credentials. The generated signing secret remains recoverable in the database so deliveries can be signed; database and backup operator access must protect it. If a recipient loses its copy, create a replacement endpoint and disable the old one because this release has no secret rotation operation. Pending snapshots and their event IDs remain linkable until resolved; terminal snapshots and attempts default to seven-day retention. The project controls destination systems and their retention of received copies. These statements describe the feature's data effects; they do not establish a standalone privacy policy.
