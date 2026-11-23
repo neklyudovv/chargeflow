@@ -51,7 +51,8 @@ def decline(invoice):
 def active_invoice(subscription, invoice):
     subscription.transition_to('active')
     invoice.transition_to('issued')
-    return invoice
+    with patch('payments.tasks.charge_invoice.delay'):
+        yield invoice
 
 
 def test_first_failure_and_first_failed_retry_have_distinct_templates_once(active_invoice, customer):
