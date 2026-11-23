@@ -310,6 +310,8 @@ docker compose exec backend python manage.py reconcile_analytics
 
 The consumer acknowledges a stream entry only after a successful ClickHouse insert. It reclaims stale pending entries after 60 seconds. A malformed or unsupported message is moved after five deliveries to the bounded `chargeflow:events:dlq`; if writing the DLQ fails, the original remains pending. Use the analytics CLI so routine inspection does not print payload fields:
 
+Oversized or undecodable messages have an empty DLQ envelope and cannot be replayed directly.
+
 ```bash
 docker compose exec analytics-consumer python -m analytics.app.dlq inspect
 STREAM_ID=1700000000000-0

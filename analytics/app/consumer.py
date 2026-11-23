@@ -59,12 +59,16 @@ class Consumer:
         return int(pending[0]["times_delivered"])
 
     def _dead_letter(self, message_id, fields, error):
-        envelope = json.dumps({
-            key.decode() if isinstance(key, bytes) else key: value.decode() if isinstance(value, bytes) else value
-            for key, value in fields.items()
-        }, separators=(",", ":"))
-        if len(envelope.encode()) > MAX_PAYLOAD_BYTES:
+        try:
+            envelope = json.dumps({
+                key.decode() if isinstance(key, bytes) else key: value.decode() if isinstance(value, bytes) else value
+                for key, value in fields.items()
+            }, separators=(",", ":"))
+        except UnicodeDecodeError:
             envelope = ""
+        else:
+            if len(envelope.encode()) > MAX_PAYLOAD_BYTES:
+                envelope = ""
         self.redis.eval(
             "local id=redis.call('XADD',KEYS[2],'MAXLEN','~',ARGV[3],'*','source_id',ARGV[4],'reason',ARGV[5],'envelope',ARGV[6]); "
             "redis.call('XACK',KEYS[1],ARGV[1],ARGV[2]); return id",
@@ -113,7 +117,7 @@ def main():
     store = ClickHouseStore(settings)
     redis_client = None
     try:
-        redis_client = Redis.from_url(settings.redis_events_url, decode_responses=True, socket_connect_timeout=5, socket_timeout=10)
+        redis_client = Redis.from_url(settings.redis_events_url, decode_responses=False, socket_connect_timeout=5, socket_timeout=10)
         consumer = Consumer(redis_client, store, consumer_name=socket.gethostname())
         consumer.record_heartbeat(settings.consumer_heartbeat_path)
         while True:
