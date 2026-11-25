@@ -137,7 +137,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       clickhouse:
-        image: clickhouse/clickhouse-server:25.8
+        image: clickhouse/clickhouse-server:26.9
         env:
           CLICKHOUSE_DB: analytics
           CLICKHOUSE_USER: analytics_writer
@@ -180,25 +180,6 @@ jobs:
       - name: Run analytics tests
         run: pytest -c /dev/null analytics/tests
 
-  dashboard:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: dashboard
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: dashboard/package-lock.json
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
-      - run: npm audit --audit-level=high
-
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
@@ -215,8 +196,8 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: stage11
       BACKEND_PORT: "8000"
-      DASHBOARD_PORT: "8080"
-      DASHBOARD_URL: "http://127.0.0.1:8080"
+      ANALYTICS_PORT: "8100"
+      CLICKHOUSE_HTTP_PORT: "8123"
       SMTP_FIXTURE_PORT: "8025"
     steps:
       - uses: actions/checkout@v4
@@ -258,36 +239,44 @@ jobs:
           lines.extend(name + "=" + value for name, value in values.items() if name not in seen)
           path.write_text("\n".join(lines) + "\n")
           PY
-          grep '^WEBHOOK_SECRET=' .env >> "$GITHUB_ENV"
+          grep -E '^(WEBHOOK_SECRET|CLICKHOUSE_READ_USERNAME|CLICKHOUSE_READ_PASSWORD)=' .env >> "$GITHUB_ENV"
       - name: Validate Compose configuration
-        run: docker compose --profile ci config --quiet
-      - name: Build and start
-        run: docker compose --profile ci up --build --wait --wait-timeout 240
-      - name: Verify runtime and seed public journey
+        run: |
+          docker compose --profile ci config --quiet
+          if docker compose --profile ci config --services | grep -Eq 'dashboard|nginx|node'; then exit 1; fi
+      - name: Build and start the 25.8 upgrade fixture
+        run: CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:25.8 docker compose --profile ci up --build --wait --wait-timeout 240
+      - name: Verify runtime and seed direct API journey
         run: |
           docker compose exec -T backend python -c "import os, importlib.util; assert os.getuid() != 0; assert importlib.util.find_spec('pytest') is None"
           docker compose exec -T analytics-api python -c "import os, importlib.util; assert os.getuid() != 0; assert importlib.util.find_spec('pytest') is None"
           docker compose exec -T backend python scripts/e2e_chain.py
           docker compose exec -T backend python manage.py makemigrations --check --dry-run
-          python scripts/seed_compose.py --env-file "$RUNNER_TEMP/stage11-dashboard.env"
-          cat "$RUNNER_TEMP/stage11-dashboard.env" >> "$GITHUB_ENV"
-      - name: Verify analytics and loopback SMTP
+          python scripts/seed_compose.py --env-file "$RUNNER_TEMP/stage11-analytics.env"
+          cat "$RUNNER_TEMP/stage11-analytics.env" >> "$GITHUB_ENV"
+      - name: Verify direct reports and loopback SMTP
         run: python scripts/compose_smoke.py
       - name: Verify clean ClickHouse reconciliation
         run: docker compose exec -T backend python scripts/e2e_analytics.py
-      - name: Run dashboard browser journey
-        working-directory: dashboard
+      - name: Capture the populated 25.8 baseline
+        run: python scripts/verify_clickhouse_upgrade.py capture "$RUNNER_TEMP/clickhouse-25.8.json" --expected-version 25.8
+      - name: Upgrade ClickHouse with analytics writes stopped
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
-          npm run test:e2e -- e2e/stage11.spec.ts
-      - name: Export dashboard image
-        run: docker image save stage11-dashboard | gzip > "$RUNNER_TEMP/stage11-dashboard-image.tar.gz"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: stage11-dashboard-image
-          path: ${{ runner.temp }}/stage11-dashboard-image.tar.gz
-          retention-days: 1
+          CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:25.8 docker compose stop analytics-api analytics-consumer
+          CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:25.8 docker compose stop clickhouse
+          CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:26.9 docker compose up -d --wait --wait-timeout 240 clickhouse
+          CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:26.9 docker compose run --rm analytics-migrate
+          CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:26.9 docker compose up -d --wait --wait-timeout 240 analytics-api analytics-consumer
+      - name: Verify upgraded identities, money and direct APIs
+        run: |
+          python scripts/verify_clickhouse_upgrade.py verify "$RUNNER_TEMP/clickhouse-25.8.json" --expected-version 26.9 --check-ui
+          python scripts/compose_smoke.py
+          docker compose exec -T backend python scripts/e2e_analytics.py
+      - name: Verify clean default 26.9 Compose startup
+        run: |
+          CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:26.9 docker compose --profile ci down --volumes
+          docker compose --profile ci up --build --wait --wait-timeout 240
+          docker compose --profile ci ps --status running
       - name: Logs
         if: always()
         run: docker compose --profile ci logs --no-color
