@@ -1,6 +1,7 @@
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 
@@ -17,7 +18,13 @@ from webhooks.api.serializers import (
     WebhookEndpointResponse,
 )
 from webhooks.models import WebhookDelivery, WebhookEndpoint
-from webhooks.services import WebhookReplayConflict, create_endpoint, replay_delivery, update_endpoint
+from webhooks.services import (
+    WebhookReplayConflict,
+    WebhookReplayNotFound,
+    create_endpoint,
+    replay_delivery,
+    update_endpoint,
+)
 
 
 class WebhookAccess(BasePermission):
@@ -88,6 +95,8 @@ class WebhookDeliveryViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, v
         delivery_id = self.get_object().pk
         try:
             delivery = replay_delivery(delivery_id)
+        except WebhookReplayNotFound:
+            raise NotFound from None
         except WebhookReplayConflict:
             raise APIError("webhook_replay_conflict", "Only terminal deliveries for enabled endpoints can be replayed.", status_code=409) from None
         return Response(WebhookDeliveryResponse(delivery).data)

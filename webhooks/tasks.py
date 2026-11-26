@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from webhooks.models import WebhookDelivery
-from webhooks.services import deliver, prepare_deliveries
+from webhooks.services import deliver, prepare_deliveries, prune_expired_deliveries
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,9 @@ def sweep_webhooks():
     due = WebhookDelivery.objects.filter(
         Q(status="pending", next_attempt_at__lte=now)
         | Q(status="in_flight", locked_until__lte=now)
-    ).order_by("created_at").values_list("pk", flat=True)[:settings.WEBHOOK_BATCH_SIZE]
+    ).filter(endpoint__enabled=True).order_by("created_at").values_list(
+        "pk", flat=True,
+    )[:settings.WEBHOOK_BATCH_SIZE]
     for delivery_id in due:
         try:
             deliver_webhook.delay(str(delivery_id))
@@ -36,7 +38,4 @@ def sweep_webhooks():
 @shared_task
 def prune_deliveries():
     cutoff = timezone.now() - timedelta(days=settings.WEBHOOK_DELIVERY_RETENTION_DAYS)
-    count, _ = WebhookDelivery.objects.filter(
-        status__in=["succeeded", "failed"], completed_at__lt=cutoff,
-    ).delete()
-    return count
+    return prune_expired_deliveries(cutoff)
