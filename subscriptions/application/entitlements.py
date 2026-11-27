@@ -1,9 +1,11 @@
-from datetime import timezone as tz
+from contextlib import contextmanager
+from datetime import timedelta, timezone as tz
 
+from django.db import transaction
 from django.utils import timezone
 
 from subscriptions.domain.models import Subscription, SubscriptionStatus
-
+from subscriptions.models import EntitlementBoundary
 
 GRANTING_STATUSES = (SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIAL)
 INACTIVE_REASONS = ("overdue", "scheduled", "expired", "canceled", "no_subscription")
@@ -44,3 +46,68 @@ def customer_entitlement(customer):
     periods = _periods(customer.pk, customer.organization_id)
     return _answer(periods, timezone.now())
 
+
+def _boundaries(periods):
+    return sorted({
+        boundary for status, start, end in periods if status in GRANTING_STATUSES
+        for boundary in (start, end)
+    })
+
+
+def _record_change(customer_id, organization_id, at, before, after):
+    from events.services import record_event
+
+    if before == after:
+        return
+
+    record_event(organization_id, "entitlement.changed", {
+        "customer_id": customer_id, "effective_at": _timestamp(at),
+        "before": before, "after": after,
+    })
+
+
+def _record_elapsed(checkpoint, organization_id, periods, at):
+    if checkpoint.next_at is None or checkpoint.next_at > at:
+        return
+    for boundary in _boundaries(periods):
+        if checkpoint.next_at <= boundary <= at:
+            _record_change(
+                checkpoint.customer_id, organization_id, boundary,
+                _answer(periods, boundary - timedelta(microseconds=1)), _answer(periods, boundary),
+            )
+
+
+def _schedule(checkpoint, periods, at):
+    next_at = next((b for b in _boundaries(periods) if b > at), None)
+    if next_at != checkpoint.next_at:
+        checkpoint.next_at = next_at
+        checkpoint.save(update_fields=["next_at"])
+
+
+@contextmanager
+def entitlement_change(customer_id, organization_id):
+    """Compare the customer's answer across one atomic subscription mutation."""
+    checkpoint, _ = EntitlementBoundary.objects.select_for_update().get_or_create(customer_id=customer_id)
+    at = timezone.now()
+    periods = _periods(customer_id, organization_id)
+    _record_elapsed(checkpoint, organization_id, periods, at)
+    before = _answer(periods, at)
+    yield at
+    periods = _periods(customer_id, organization_id)
+    _record_change(customer_id, organization_id, at, before, _answer(periods, at))
+    _schedule(checkpoint, periods, at)
+
+
+@transaction.atomic
+def process_entitlement_boundary(customer_id):
+    checkpoint = (
+        EntitlementBoundary.objects.select_for_update(of=("self",)).select_related("customer")
+        .filter(customer_id=customer_id).first()
+    )
+    at = timezone.now()
+    if checkpoint is None or checkpoint.next_at is None or checkpoint.next_at > at:
+        return
+    organization_id = checkpoint.customer.organization_id
+    periods = _periods(customer_id, organization_id)
+    _record_elapsed(checkpoint, organization_id, periods, at)
+    _schedule(checkpoint, periods, at)
