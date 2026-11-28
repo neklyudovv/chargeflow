@@ -13,6 +13,7 @@ class OutboxMessage(models.Model):
     occurred_at = models.DateTimeField(default=timezone.now)
     published_at = models.DateTimeField(null=True, db_index=True)
     webhook_processed_at = models.DateTimeField(null=True, db_index=True)
+    notification_processed_at = models.DateTimeField(null=True, db_index=True)
     attempts = models.PositiveIntegerField(default=0)
 
     class Meta:

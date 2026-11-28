@@ -54,6 +54,8 @@ class Subscription(models.Model):
     canceled_reason = models.CharField(
         max_length=20, choices=CancellationReason.choices, null=True, blank=True
     )
+    closed_notification_at = models.DateTimeField(null=True, editable=False)
+    renewal_notification_period_end = models.DateTimeField(null=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

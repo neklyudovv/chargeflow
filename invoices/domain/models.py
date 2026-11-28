@@ -50,6 +50,8 @@ class Invoice(models.Model):
     first_failed_at = models.DateTimeField(null=True, blank=True)
     next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True)
     attempt_count = models.PositiveIntegerField(default=0)
+    payment_failed_notification_at = models.DateTimeField(null=True, editable=False)
+    update_card_notification_at = models.DateTimeField(null=True, editable=False)
     issued_at = models.DateTimeField(null=True, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
