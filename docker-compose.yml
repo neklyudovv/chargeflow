@@ -5,6 +5,8 @@ x-app: &app
   environment:
     POSTGRES_HOST: db
     POSTGRES_PORT: 5432
+    CLICKHOUSE_ANALYST_USERNAME: ""
+    CLICKHOUSE_ANALYST_PASSWORD: ""
     REDIS_EVENTS_URL: redis://redis_events:6379/0
     CLICKHOUSE_URL: http://clickhouse:8123
     CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
@@ -99,6 +101,8 @@ services:
     environment:
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_JWT_SECRET: ""
     restart: "no"
@@ -114,6 +118,8 @@ services:
     environment:
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
@@ -135,6 +141,8 @@ services:
     environment:
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
@@ -154,6 +162,8 @@ services:
     environment:
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_JWT_SECRET: ""
     command: ["celery", "-A", "config", "worker", "-Q", "webhooks", "--hostname=worker@%h", "--loglevel=info"]
@@ -169,6 +179,8 @@ services:
     environment:
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_JWT_SECRET: ""
     command: ["celery", "-A", "config", "worker", "-Q", "notifications", "--hostname=worker@%h", "--loglevel=info"]
@@ -184,6 +196,8 @@ services:
     environment:
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_JWT_SECRET: ""
     command: ["celery", "-A", "config", "beat", "--scheduler=config.scheduler:HealthcheckedScheduler", "--schedule=/app/run/celerybeat-schedule", "--loglevel=info"]
