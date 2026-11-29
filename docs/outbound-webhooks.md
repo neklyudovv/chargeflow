@@ -52,7 +52,7 @@ Pending and in-flight snapshots do not expire. Terminal deliveries and attempt l
 
 Apply migrations before starting any updated application process. Recreate the backend, billing worker and beat on the updated version, and start the dedicated webhook worker; Compose enforces migration completion before these services start. The event migration adds a nullable fanout marker and marks all existing outbox rows processed; this enforces the future-only rule during rollout. The population step has no data reverse because reliably distinguishing pre-upgrade rows later is impossible; reversing the migration removes the marker column. The following webhook migration creates only new tables.
 
-For rollback, stop updated processes and restore the previous application version before reversing migrations. Reversing the webhook migration removes endpoints, signing secrets and delivery logs; reversing the event migration removes the fanout marker. Export required configuration and logs first. Rollback cannot retract events already processed by recipients; billing records are preserved.
+For rollback, stop updated processes. Keep the updated code/image and its migration definitions available: run `python manage.py migrate webhooks zero`, then `python manage.py migrate events 0001` with that updated version. Only after reversal completes, restore and start the previous application version. Reversal removes endpoints, signing secrets, delivery logs and the fanout marker. Export required configuration and logs first. Rollback cannot retract events already processed by recipients; billing records are preserved.
 
 ## Data and privacy boundary
 
