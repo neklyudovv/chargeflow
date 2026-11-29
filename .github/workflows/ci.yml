@@ -160,6 +160,8 @@ jobs:
       CLICKHOUSE_PASSWORD: synthetic-clickhouse-writer
       CLICKHOUSE_READ_USERNAME: analytics_read
       CLICKHOUSE_READ_PASSWORD: synthetic-clickhouse-read
+      CLICKHOUSE_ANALYST_USERNAME: analytics_analyst
+      CLICKHOUSE_ANALYST_PASSWORD: synthetic-clickhouse-analyst-secret-32-bytes
       CLICKHOUSE_DATABASE: analytics
       REDIS_EVENTS_URL: redis://127.0.0.1:6379/0
       ANALYTICS_REDIS_URL: redis://127.0.0.1:6379/1
@@ -218,6 +220,8 @@ jobs:
               "CLICKHOUSE_PASSWORD": secrets.token_hex(32),
               "CLICKHOUSE_READ_USERNAME": "analytics_read",
               "CLICKHOUSE_READ_PASSWORD": secrets.token_hex(32),
+              "CLICKHOUSE_ANALYST_USERNAME": "analytics_analyst",
+              "CLICKHOUSE_ANALYST_PASSWORD": secrets.token_hex(32),
               "CLICKHOUSE_DATABASE": "analytics",
               "REDIS_EVENTS_URL": "redis://redis_events:6379/0",
               "ANALYTICS_REDIS_URL": "redis://redis:6379/2",
@@ -239,7 +243,7 @@ jobs:
           lines.extend(name + "=" + value for name, value in values.items() if name not in seen)
           path.write_text("\n".join(lines) + "\n")
           PY
-          grep -E '^(WEBHOOK_SECRET|CLICKHOUSE_READ_USERNAME|CLICKHOUSE_READ_PASSWORD)=' .env >> "$GITHUB_ENV"
+          grep -E '^(WEBHOOK_SECRET|CLICKHOUSE_READ_USERNAME|CLICKHOUSE_READ_PASSWORD|CLICKHOUSE_ANALYST_USERNAME|CLICKHOUSE_ANALYST_PASSWORD)=' .env >> "$GITHUB_ENV"
       - name: Validate Compose configuration
         run: |
           docker compose --profile ci config --quiet
