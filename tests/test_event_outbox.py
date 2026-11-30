@@ -52,7 +52,7 @@ def test_billing_and_events_roll_back_together(customer, plan, django_capture_on
                 sub = SubscriptionService.create(customer, plan)
                 assert sub.invoices.exists()
                 assert set(OutboxMessage.objects.values_list("event_type", flat=True)) == {
-                    "subscription.created", "invoice.issued",
+                    "subscription.created", "invoice.issued", "entitlement.changed",
                 }
                 raise RuntimeError("abort")
     assert not Subscription.objects.exists()

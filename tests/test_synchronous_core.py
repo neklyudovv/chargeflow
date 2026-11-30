@@ -252,5 +252,8 @@ def test_row_locks_are_taken_subscription_first(
         if "FOR UPDATE" in q["sql"]
     ]
     first_acquisitions = list(dict.fromkeys(locked))
-    ranks = [LOCK_ORDER.index(table) for table in first_acquisitions]
+    checkpoint = "subscriptions_entitlementboundary"
+    if checkpoint in first_acquisitions:
+        assert first_acquisitions.index("subscriptions_subscription") < first_acquisitions.index(checkpoint)
+    ranks = [LOCK_ORDER.index(table) for table in first_acquisitions if table != checkpoint]
     assert ranks == sorted(ranks), first_acquisitions

@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from datetime import timedelta, timezone as tz
 
 from django.db import transaction
+from django.db.models.functions import Now
 from django.utils import timezone
 
 from subscriptions.domain.models import Subscription, SubscriptionStatus
@@ -43,8 +44,13 @@ def _answer(periods, at):
 
 
 def customer_entitlement(customer):
-    periods = _periods(customer.pk, customer.organization_id)
-    return _answer(periods, timezone.now())
+    rows = list(
+        Subscription.objects.filter(customer_id=customer.pk, organization_id=customer.organization_id)
+        .annotate(as_of=Now()).values_list("status", "current_period_start", "current_period_end", "as_of")
+    )
+    if not rows:
+        return {"active": False, "until": None, "reason": "no_subscription"}
+    return _answer([row[:3] for row in rows], rows[0][3])
 
 
 def _boundaries(periods):

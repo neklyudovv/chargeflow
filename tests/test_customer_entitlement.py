@@ -4,6 +4,7 @@ from threading import Barrier
 
 import pytest
 from django.db import close_old_connections, transaction
+from django.db.models import Value
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -27,6 +28,7 @@ def snapshot(reason, until=None):
 def clock(monkeypatch):
     def set_time(at):
         monkeypatch.setattr(timezone, "now", lambda: at)
+        monkeypatch.setattr("subscriptions.application.entitlements.Now", lambda: Value(at))
 
     set_time(START)
     return set_time
