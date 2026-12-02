@@ -123,3 +123,33 @@ def test_dlq_runtime_write_error_does_not_ack_original(stack):
     with pytest.raises(RedisError):
         consumer.process_messages([(message_id, {'payload': 'not-json'})])
     assert redis.xpending('chargeflow:events', 'analytics')['pending'] == 1
+
+
+def test_dashboard_can_load_all_metric_routes_concurrently(stack):
+    from concurrent.futures import ThreadPoolExecutor
+    from analytics.tests.test_stage11_acceptance import ROUTES, seed
+
+    store, _, client, _ = stack
+    seed(store)
+    query = {'from': '2026-01-01', 'to': '2026-02-01', 'currency': 'USD'}
+    def load(route):
+        response = client.get('/v1/' + route, params=query, headers=auth())
+        return route, response.status_code
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        results = list(pool.map(load, ROUTES))
+    assert all(status == 200 for _, status in results), results
+
+
+def test_partial_signup_month_keeps_retention_denominator_consistent(stack):
+    store, _, client, _ = stack
+    store.insert_events([
+        fact('subscription.created', '01-01', mrr_delta='12.50', movement_type='new'),
+        fact('subscription.created', '01-20', subscription_id=2, customer_id=2, mrr_delta='12.50', movement_type='new'),
+    ])
+    response = client.get('/v1/cohorts/retention', params={
+        'from': '2026-01-15', 'to': '2026-02-01', 'currency': 'USD',
+    }, headers=auth())
+    assert response.status_code == 200
+    cohort = response.json()['data'][0]
+    assert cohort['size'] == 1
+    assert cohort['cells'][0] == {'month': 0, 'retained': 1, 'rate': 1}

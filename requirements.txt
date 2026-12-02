@@ -6,3 +6,4 @@ python-dotenv==1.2.2
 psycopg[binary]==3.2.9
 gunicorn==25.3.0
 celery[redis]==5.5.3
+PyJWT==2.15.1

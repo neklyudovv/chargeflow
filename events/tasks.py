@@ -73,3 +73,10 @@ def prune_outbox():
         webhook_processed_at__isnull=False,
     ).filter(webhook_deliveries__isnull=True).delete()
     return count
+
+
+@shared_task(autoretry_for=(OSError, RedisError), retry_backoff=True, retry_kwargs={"max_retries": 5})
+def reconcile_analytics_task():
+    from events.reconciliation import reconcile_analytics
+
+    return reconcile_analytics()

@@ -50,6 +50,14 @@ def boolean(name, default):
 SECRET_KEY = required('DJANGO_SECRET_KEY', secret=True)
 WEBHOOK_SECRET = required('WEBHOOK_SECRET', secret=True)
 DEBUG = os.environ.get('DJANGO_DEBUG', 'False') == 'True'
+ANALYTICS_JWT_SECRET = os.environ.get("ANALYTICS_JWT_SECRET", "").strip()
+if ANALYTICS_JWT_SECRET and (
+    len(ANALYTICS_JWT_SECRET.encode()) < 32
+    or ANALYTICS_JWT_SECRET.lower().startswith(('your-', 'change-me', 'changeme', 'replace-me'))
+):
+    raise ImproperlyConfigured("ANALYTICS_JWT_SECRET must be at least 32 bytes and non-placeholder")
+if not DEBUG and os.environ.get("CLICKHOUSE_URL", "").strip() and not ANALYTICS_JWT_SECRET:
+    raise ImproperlyConfigured("ANALYTICS_JWT_SECRET must be configured outside DEBUG")
 
 ALLOWED_HOSTS = [
     h.strip()
@@ -331,6 +339,17 @@ CELERY_TASK_SOFT_TIME_LIMIT = 600
 CELERY_TASK_TIME_LIMIT = 900
 
 REDIS_EVENTS_URL = os.environ.get("REDIS_EVENTS_URL", "").strip()
+ANALYTICS_REPLAY_MAX_BACKLOG = ranged_int("ANALYTICS_REPLAY_MAX_BACKLOG", 10000, 500, 500000)
+ANALYTICS_REPLAY_WAIT_SECONDS = ranged_int("ANALYTICS_REPLAY_WAIT_SECONDS", 30, 1, 300)
+CLICKHOUSE_URL = os.environ.get("CLICKHOUSE_URL", "").strip()
+CLICKHOUSE_DATABASE = os.environ.get("CLICKHOUSE_DATABASE", "analytics").strip()
+CLICKHOUSE_READ_USERNAME = os.environ.get("CLICKHOUSE_READ_USERNAME", "").strip()
+CLICKHOUSE_READ_PASSWORD = os.environ.get("CLICKHOUSE_READ_PASSWORD", "")
+CLICKHOUSE_HTTP_TIMEOUT_SECONDS = ranged_int("CLICKHOUSE_HTTP_TIMEOUT_SECONDS", 10, 1, 60)
+if CLICKHOUSE_URL and not all((CLICKHOUSE_DATABASE, CLICKHOUSE_READ_USERNAME, CLICKHOUSE_READ_PASSWORD)):
+    raise ImproperlyConfigured(
+        "CLICKHOUSE_DATABASE, CLICKHOUSE_READ_USERNAME and CLICKHOUSE_READ_PASSWORD are required when CLICKHOUSE_URL is configured"
+    )
 
 WEBHOOK_DNS_CONCURRENCY = ranged_int("WEBHOOK_DNS_CONCURRENCY", 8, 1, 64)
 WEBHOOK_MAX_ATTEMPTS = ranged_int("WEBHOOK_MAX_ATTEMPTS", 5, 1, 10)
@@ -402,6 +421,10 @@ CELERY_BEAT_SCHEDULE = {
     "prune-outbox": {
         "task": "events.tasks.prune_outbox",
         "schedule": crontab(hour=2, minute=45),
+    },
+    "reconcile-analytics": {
+        "task": "events.tasks.reconcile_analytics_task",
+        "schedule": crontab(hour=2, minute=30),
     },
     "sweep-webhooks": {
         "task": "webhooks.tasks.sweep_webhooks",

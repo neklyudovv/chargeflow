@@ -26,12 +26,12 @@ def log(message):
     print(f"{datetime.now():%H:%M:%S} {message}", flush=True)
 
 
-user = User(email="e2e@example.com")
+user = User(email="e2e@fixtures.invalid")
 user.set_password("e2e-password-123!")
 user.save()
 organization = Organization.objects.create(owner=user, name="E2E")
 plan = Plan.objects.create(organization=organization, name="E2E", price="10", currency="USD")
-customer = Customer.objects.create(organization=organization, email="e2e@example.com", name="E2E")
+customer = Customer.objects.create(organization=organization, email="e2e@fixtures.invalid", name="E2E")
 
 subscription = SubscriptionService.create(customer, plan)
 log(f"subscription {subscription.pk} created")
