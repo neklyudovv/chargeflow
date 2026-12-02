@@ -9,6 +9,7 @@ from events.billing import monthly_revenue, subscription_event
 from invoices.application.services import InvoiceService
 from invoices.domain.models import InvoiceStatus
 from plans.models import Plan, PlanStatus
+from subscriptions.application.entitlements import entitlement_change
 from subscriptions.domain.models import (
     CancellationReason,
     InvalidStatusTransition,
@@ -73,26 +74,26 @@ class SubscriptionService:
         if plan.status != PlanStatus.ACTIVE:
             raise SubscriptionError(f"Cannot subscribe to a plan with status '{plan.status}'", code="plan_not_active")
 
-        now = timezone.now()
-        has_trial = plan.trial_period_days > 0
+        with entitlement_change(customer.pk, organization_id) as now:
+            has_trial = plan.trial_period_days > 0
 
-        subscription = Subscription.objects.create(
-            customer=customer,
-            plan=plan,
-            status=SubscriptionStatus.TRIAL if has_trial else SubscriptionStatus.ACTIVE,
-            idempotency_key=idempotency_key,
-            recognized_mrr=None if has_trial else monthly_revenue(plan),
-            mrr_currency=None if has_trial else plan.currency,
-            billing_anchor_day=now.day,
-            current_period_start=now,
-            current_period_end=(
-                now + timedelta(days=plan.trial_period_days)
-                if has_trial
-                else SubscriptionService._compute_period_end(now, plan)
-            ),
-        )
+            subscription = Subscription.objects.create(
+                customer=customer,
+                plan=plan,
+                status=SubscriptionStatus.TRIAL if has_trial else SubscriptionStatus.ACTIVE,
+                idempotency_key=idempotency_key,
+                recognized_mrr=None if has_trial else monthly_revenue(plan),
+                mrr_currency=None if has_trial else plan.currency,
+                billing_anchor_day=now.day,
+                current_period_start=now,
+                current_period_end=(
+                    now + timedelta(days=plan.trial_period_days)
+                    if has_trial
+                    else SubscriptionService._compute_period_end(now, plan)
+                ),
+            )
 
-        subscription_event(subscription, "subscription.created", "none" if has_trial else "new")
+            subscription_event(subscription, "subscription.created", "none" if has_trial else "new")
         InvoiceService.generate_for_subscription(subscription)
         return subscription
 
@@ -118,19 +119,20 @@ class SubscriptionService:
         if not SubscriptionService.is_trial_to_activate(subscription):
             raise SubscriptionError(f"Cannot activate subscription with status '{subscription.status}'", code="invalid_transition")
 
-        subscription.transition_to(SubscriptionStatus.ACTIVE)
-        start = min(timezone.now(), subscription.current_period_end)
-        subscription.current_period_start = start
-        subscription.billing_anchor_day = start.day
-        subscription.current_period_end = SubscriptionService._compute_period_end(start, subscription.plan, start.day)
-        subscription.recognized_mrr = monthly_revenue(subscription.plan)
-        subscription.mrr_currency = subscription.plan.currency
-        subscription.save(update_fields=[
-            "current_period_start", "current_period_end", "billing_anchor_day",
-            "recognized_mrr", "mrr_currency", "updated_at",
-        ])
+        with entitlement_change(subscription.customer_id, subscription.organization_id) as now:
+            subscription.transition_to(SubscriptionStatus.ACTIVE)
+            start = min(now, subscription.current_period_end)
+            subscription.current_period_start = start
+            subscription.billing_anchor_day = start.day
+            subscription.current_period_end = SubscriptionService._compute_period_end(start, subscription.plan, start.day)
+            subscription.recognized_mrr = monthly_revenue(subscription.plan)
+            subscription.mrr_currency = subscription.plan.currency
+            subscription.save(update_fields=[
+                "current_period_start", "current_period_end", "billing_anchor_day",
+                "recognized_mrr", "mrr_currency", "updated_at",
+            ])
 
-        subscription_event(subscription, "subscription.activated", "new")
+            subscription_event(subscription, "subscription.activated", "new")
         InvoiceService.generate_for_subscription(subscription)
 
     @staticmethod
@@ -139,8 +141,9 @@ class SubscriptionService:
         subscription = Subscription.objects.select_for_update().get(pk=subscription.pk)
         if subscription.status != SubscriptionStatus.ACTIVE:
             return
-        subscription.transition_to(SubscriptionStatus.OVERDUE)
-        subscription_event(subscription, "subscription.overdue")
+        with entitlement_change(subscription.customer_id, subscription.organization_id):
+            subscription.transition_to(SubscriptionStatus.OVERDUE)
+            subscription_event(subscription, "subscription.overdue")
 
     @staticmethod
     @transaction.atomic
@@ -153,13 +156,14 @@ class SubscriptionService:
             status__in=[InvoiceStatus.FAILED, InvoiceStatus.OVERDUE]
         ).exists():
             return
-        try:
-            subscription.transition_to(SubscriptionStatus.ACTIVE)
-        except InvalidStatusTransition:
-            # unreachable under a real lock; without one (sqlite) the newer state wins
-            return
+        with entitlement_change(subscription.customer_id, subscription.organization_id):
+            try:
+                subscription.transition_to(SubscriptionStatus.ACTIVE)
+            except InvalidStatusTransition:
+                # unreachable under a real lock; without one (sqlite) the newer state wins
+                return
 
-        subscription_event(subscription, "subscription.activated", "reactivation")
+            subscription_event(subscription, "subscription.activated", "reactivation")
 
     @staticmethod
     @transaction.atomic
@@ -168,12 +172,13 @@ class SubscriptionService:
         reason: str = CancellationReason.VOLUNTARY,
     ) -> None:
         subscription = Subscription.objects.select_for_update().get(pk=subscription.pk)
-        movement = "none" if subscription.status == SubscriptionStatus.TRIAL else "churn"
-        subscription.transition_to(SubscriptionStatus.CANCELED)
-        subscription.canceled_reason = reason
-        subscription.save(update_fields=["canceled_reason", "updated_at"])
-        subscription_event(subscription, "subscription.canceled", movement,
-                           canceled_reason=reason, canceled_at=subscription.canceled_at.isoformat())
+        with entitlement_change(subscription.customer_id, subscription.organization_id):
+            movement = "none" if subscription.status == SubscriptionStatus.TRIAL else "churn"
+            subscription.transition_to(SubscriptionStatus.CANCELED)
+            subscription.canceled_reason = reason
+            subscription.save(update_fields=["canceled_reason", "updated_at"])
+            subscription_event(subscription, "subscription.canceled", movement,
+                               canceled_reason=reason, canceled_at=subscription.canceled_at.isoformat())
         InvoiceService.cancel_open_for_subscription(subscription)
 
     @staticmethod
@@ -189,12 +194,13 @@ class SubscriptionService:
         if not SubscriptionService.is_due_for_renewal(subscription):
             raise SubscriptionError("Cannot renew a subscription before its period has ended", code="renewal_not_due")
 
-        anchor_day = subscription.billing_anchor_day or subscription.current_period_start.day
-        start = subscription.current_period_end
-        subscription.current_period_start = start
-        subscription.billing_anchor_day = anchor_day
-        subscription.current_period_end = SubscriptionService._compute_period_end(start, subscription.plan, anchor_day)
-        subscription.save(update_fields=["current_period_start", "current_period_end", "billing_anchor_day", "updated_at"])
+        with entitlement_change(subscription.customer_id, subscription.organization_id):
+            anchor_day = subscription.billing_anchor_day or subscription.current_period_start.day
+            start = subscription.current_period_end
+            subscription.current_period_start = start
+            subscription.billing_anchor_day = anchor_day
+            subscription.current_period_end = SubscriptionService._compute_period_end(start, subscription.plan, anchor_day)
+            subscription.save(update_fields=["current_period_start", "current_period_end", "billing_anchor_day", "updated_at"])
 
-        subscription_event(subscription, "subscription.renewed")
+            subscription_event(subscription, "subscription.renewed")
         InvoiceService.generate_for_subscription(subscription)

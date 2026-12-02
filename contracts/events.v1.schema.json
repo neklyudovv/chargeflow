@@ -9,9 +9,17 @@
     "schema_version": {"const": 1},
     "organization_id": {"$ref": "#/$defs/id"},
     "occurred_at": {"$ref": "#/$defs/time"},
-    "payload": {"$ref": "#/$defs/billing"}
+    "payload": {"type": "object"}
   },
   "oneOf": [
+    {"properties": {"event_type": {"const": "entitlement.changed"}, "payload": {
+      "type": "object", "additionalProperties": false,
+      "required": ["customer_id", "effective_at", "before", "after"],
+      "properties": {
+        "customer_id": {"$ref": "#/$defs/id"}, "effective_at": {"$ref": "#/$defs/time"},
+        "before": {"$ref": "#/$defs/entitlement"}, "after": {"$ref": "#/$defs/entitlement"}
+      }
+    }}},
     {"properties": {"event_type": {"const": "subscription.created"}, "payload": {"$ref": "#/$defs/subscription"}}},
     {"properties": {"event_type": {"const": "subscription.activated"}, "payload": {"$ref": "#/$defs/subscription"}}},
     {"properties": {"event_type": {"const": "subscription.renewed"}, "payload": {"$ref": "#/$defs/subscription"}}},
@@ -46,6 +54,14 @@
     }}}
   ],
   "$defs": {
+    "entitlement": {
+      "type": "object", "required": ["active", "until", "reason"], "additionalProperties": false,
+      "properties": {"active": {"type": "boolean"}, "until": {}, "reason": {}},
+      "oneOf": [
+        {"properties": {"active": {"const": true}, "until": {"$ref": "#/$defs/time"}, "reason": {"enum": ["active", "trial"]}}},
+        {"properties": {"active": {"const": false}, "until": {"type": "null"}, "reason": {"enum": ["no_subscription", "canceled", "expired", "scheduled", "overdue"]}}}
+      ]
+    },
     "id": {"type": "integer", "minimum": 1},
     "time": {"type": "string", "format": "date-time"},
     "money": {"type": "string", "pattern": "^-?[0-9]+([.][0-9]+)?$"},
@@ -59,6 +75,7 @@
       }
     },
     "subscription": {
+      "$ref": "#/$defs/billing",
       "required": ["started_at", "current_period_start", "current_period_end", "movement_type", "mrr_delta"],
       "properties": {
         "started_at": {"$ref": "#/$defs/time"}, "current_period_start": {"$ref": "#/$defs/time"},
@@ -67,6 +84,7 @@
       }
     },
     "invoice": {
+      "$ref": "#/$defs/billing",
       "required": ["invoice_id", "total", "period_start", "period_end"],
       "properties": {
         "invoice_id": {"$ref": "#/$defs/id"}, "total": {"$ref": "#/$defs/money"},
@@ -74,6 +92,7 @@
       }
     },
     "payment": {
+      "$ref": "#/$defs/billing",
       "required": ["invoice_id", "payment_attempt_id", "provider", "amount"],
       "properties": {
         "invoice_id": {"$ref": "#/$defs/id"}, "payment_attempt_id": {"$ref": "#/$defs/id"},

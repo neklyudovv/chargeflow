@@ -4,6 +4,7 @@ from django.utils import timezone
 from drf_spectacular.utils import OpenApiExample, extend_schema, extend_schema_view
 from rest_framework import mixins, viewsets
 from rest_framework.authtoken.models import Token
+from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -12,7 +13,7 @@ from rest_framework.views import APIView
 from accounts.api.serializers import (
     AcceptInvitationRequest, ApiKeyCreatedResponse, ApiKeyFilters, ApiKeyResponse,
     CreateApiKeyRequest, CreateCustomerRequest, CreateInvitationRequest, CreateOrganizationRequest,
-    CustomerFilters, CustomerResponse, InvitationCreatedResponse, InvitationFilters, InvitationResponse,
+    CustomerFilters, CustomerResponse, EntitlementResponse, InvitationCreatedResponse, InvitationFilters, InvitationResponse,
     LoginRequest, LoginResponse, MeResponse, MembershipFilters, MembershipResponse,
     OrganizationCreatedResponse, OrganizationResponse, RegisterRequest, RegisterResponse, UpdateCustomerRequest,
 )
@@ -20,7 +21,8 @@ from accounts.models import ApiKey, Customer, Invitation, Organization, Organiza
 from accounts.permissions import IsHuman, IsOrgAdmin, ProjectAccess
 from accounts.request_context import get_request_organization
 from accounts.throttling import AuthRateThrottle
-from config.api import APIError, TimeFilters, WriteResponseMixin
+from config.api import APIError, ErrorResponse, TimeFilters, WriteResponseMixin
+from subscriptions.application.entitlements import customer_entitlement
 
 
 class RegisterView(APIView):
@@ -172,6 +174,15 @@ class CustomerViewSet(WriteResponseMixin, mixins.ListModelMixin, mixins.Retrieve
     def get_queryset(self):
         org = get_request_organization(self.request)
         return Customer.objects.filter(organization=org) if org is not None else Customer.objects.none()
+
+    @extend_schema(
+        operation_id="getCustomerEntitlement", summary="Get current customer access",
+        request=None, responses={200: EntitlementResponse, 404: ErrorResponse},
+    )
+    @action(detail=True, methods=["get"])
+    def entitlement(self, request, pk=None):
+        answer = customer_entitlement(self.get_object())
+        return Response(EntitlementResponse(answer).data)
 
     def perform_create(self, serializer):
         org = get_request_organization(self.request)

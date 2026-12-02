@@ -88,3 +88,44 @@ loses its reply or database transaction, a retry can deliver the same event with
 a new Redis stream ID. Parallel workers can deliver events out of order.
 Daily pruning removes rows published more than seven days ago. Pending rows
 stay available until delivery succeeds.
+
+## Customer entitlement
+
+`GET /api/v1/customers/{id}/entitlement/` returns the customer's current access
+in the selected project. Project members and read-scoped keys can call it.
+
+```json
+{"active": true, "until": "2026-12-01T12:00:00Z", "reason": "trial"}
+```
+
+Trial and active subscriptions grant access from the period start through the
+instant before the period end. The grant with the latest end supplies both
+`until` and `reason`. An active subscription wins a tie with a trial.
+Overdue and canceled subscriptions lose access immediately.
+
+When no period grants access, `active` is false and `until` is null. The first
+applicable reason in this table explains the result.
+
+| Reason | Condition |
+|---|---|
+| `overdue` | A subscription is overdue |
+| `scheduled` | A trial or active subscription starts in the future |
+| `expired` | A trial or active subscription has reached its period end |
+| `canceled` | Only canceled subscriptions remain |
+| `no_subscription` | The customer has no subscriptions |
+
+The project event log records `entitlement.changed` whenever any of these
+three fields changes. The payload includes `customer_id`, `effective_at`
+(UTC), and the complete `before` and `after` answers. For example, extending
+access changes `until` even if access stays active. Adding a shorter overlapping
+grant leaves the answer unchanged.
+
+Billing writes and their events commit together. A once-per-minute task records
+period boundaries, and a billing write first records any outstanding boundaries
+for that customer. A late trial activation can therefore produce an expiry
+effective at the old end followed by a grant effective at activation.
+GET evaluates the periods at read time, including while the worker is behind.
+On upgrade, existing subscriptions establish the baseline for future events.
+
+Subscription records are view-only in Django admin. Use billing actions for
+lifecycle changes so the entitlement notification commits with the change.

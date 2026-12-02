@@ -6,6 +6,7 @@ from rest_framework import serializers
 
 from accounts.models import ApiKey, Customer, Invitation, Organization, OrganizationMembership
 from config.api import ModelRequest, OptionalFieldsMixin, Request, TimeFilters
+from subscriptions.application.entitlements import GRANTING_STATUSES, INACTIVE_REASONS
 
 User = get_user_model()
 
@@ -117,6 +118,12 @@ class CustomerResponse(serializers.ModelSerializer):
         model = Customer
         fields = ["id", "email", "name", "provider_customer_id", "provider_payment_method_id", "created_at", "updated_at"]
         read_only_fields = fields
+
+
+class EntitlementResponse(serializers.Serializer):
+    active = serializers.BooleanField()
+    until = serializers.DateTimeField(allow_null=True)
+    reason = serializers.ChoiceField(choices=(*GRANTING_STATUSES, *INACTIVE_REASONS))
 
 
 class MembershipResponse(serializers.ModelSerializer):
