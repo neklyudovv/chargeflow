@@ -202,21 +202,18 @@ def deliver(notification_id):
                 code = refusal[0]
         if isinstance(code, int) and not isinstance(code, bool) and 400 <= code < 500:
             if notification.attempts < settings.NOTIFICATION_MAX_ATTEMPTS:
-                Notification.objects.filter(pk=notification.pk, status=Notification.Status.SENDING).update(
-                    status=Notification.Status.PENDING,
-                    next_attempt_at=timezone.now() + timedelta(
-                        seconds=settings.NOTIFICATION_RETRY_DELAYS[notification.attempts - 1],
-                    ),
-                    completed_at=None,
+                outcome = Notification.Status.PENDING
+                next_attempt_at = timezone.now() + timedelta(
+                    seconds=settings.NOTIFICATION_RETRY_DELAYS[notification.attempts - 1],
                 )
-                return False
-            outcome = Notification.Status.FAILED
+            else:
+                outcome = Notification.Status.FAILED
         elif isinstance(code, int) and not isinstance(code, bool) and 500 <= code < 600:
             outcome = Notification.Status.FAILED
         else:
             outcome = Notification.Status.UNKNOWN
-    Notification.objects.filter(pk=notification.pk, status=Notification.Status.SENDING).update(
-        status=outcome,
-        completed_at=timezone.now(),
-    )
+    update = {"status": outcome, "completed_at": timezone.now()}
+    if outcome == Notification.Status.PENDING:
+        update.update(next_attempt_at=next_attempt_at, completed_at=None)
+    Notification.objects.filter(pk=notification.pk, status=Notification.Status.SENDING).update(**update)
     return outcome == Notification.Status.SENT
