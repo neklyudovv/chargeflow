@@ -13,23 +13,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from redis import Redis
 from redis.exceptions import RedisError
 
-from . import metrics
 from .config import Settings
 from .store import ClickHouseStore
 
 
-ROUTES = {
-    "overview": metrics.overview,
-    "revenue/timeseries": metrics.revenue,
-    "mrr/movement": metrics.movement,
-    "subscriptions/timeseries": metrics.subscriptions,
-    "subscriptions/funnel": metrics.funnel,
-    "churn": metrics.churn_metrics,
-    "payments/health": metrics.payment_health,
-    "plans/breakdown": metrics.plans,
-    "cohorts/retention": metrics.cohorts,
-}
-INTERVAL_ROUTES = {"revenue/timeseries", "mrr/movement", "subscriptions/timeseries", "payments/health"}
+ROUTES = [
+    "overview", "revenue/timeseries", "mrr/movement", "subscriptions/timeseries",
+    "subscriptions/funnel", "churn", "payments/health", "plans/breakdown", "cohorts/retention",
+]
 
 
 class QueryOptions(BaseModel):
@@ -121,7 +112,7 @@ def create_app(settings=None, store=None, redis_client=None):
             org_id = claims["org_id"]
             if isinstance(org_id, bool) or not isinstance(org_id, int) or org_id < 1:
                 raise ValueError
-            if not isinstance(claims["sub"], str) or not claims["sub"] or claims["role"] not in {"read", "member", "admin", "owner"}:
+            if not isinstance(claims["sub"], str) or not claims["sub"] or claims["role"] not in {"read", "read_write", "member", "admin", "owner"}:
                 raise ValueError
         except (jwt.PyJWTError, KeyError, TypeError, ValueError):
             raise HTTPException(status_code=401, detail="invalid credentials") from None
@@ -164,11 +155,7 @@ def create_app(settings=None, store=None, redis_client=None):
             start = datetime.combine(options.from_date, datetime_time.min, tzinfo=timezone.utc)
             end = datetime.combine(options.to_date, datetime_time.min, tzinfo=timezone.utc)
             try:
-                facts = active_store.facts(org_id, options.currency, end)
-                if route in INTERVAL_ROUTES:
-                    data = ROUTES[route](facts, start, end, options.interval)
-                else:
-                    data = ROUTES[route](facts, start, end)
+                data = active_store.queries.metric(route, org_id, options.currency, start, end, options.interval)
             except Exception:
                 raise HTTPException(status_code=503, detail="service unavailable") from None
             if options.format == "csv":

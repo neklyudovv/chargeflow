@@ -7,6 +7,19 @@ from .config import Settings
 from .consumer import DLQ, STREAM
 
 
+def replay(redis_client, message_id):
+    rows = redis_client.xrange(DLQ, min=message_id, max=message_id, count=1)
+    if not rows or not rows[0][1].get("envelope"):
+        raise RuntimeError("DLQ event is unavailable for replay")
+    fields = json.loads(rows[0][1]["envelope"])
+    field_args = [item for pair in fields.items() for item in pair]
+    return redis_client.eval(
+        "local args={'MAXLEN','~',ARGV[1],'*'}; for i=3,#ARGV do table.insert(args,ARGV[i]) end; "
+        "local id=redis.call('XADD',KEYS[1],unpack(args)); redis.call('XDEL',KEYS[2],ARGV[2]); return id",
+        2, STREAM, DLQ, 1000000, message_id, *field_args,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["inspect", "replay"])
@@ -24,14 +37,7 @@ def main():
             return
         if not args.id:
             parser.error("--id is required for replay")
-        rows = redis_client.xrange(DLQ, min=args.id, max=args.id, count=1)
-        if not rows or not rows[0][1].get("envelope"):
-            raise RuntimeError("DLQ event is unavailable for replay")
-        fields = json.loads(rows[0][1]["envelope"])
-        pipeline = redis_client.pipeline(transaction=True)
-        pipeline.xadd(STREAM, fields, maxlen=1000000, approximate=True)
-        pipeline.xdel(DLQ, args.id)
-        pipeline.execute()
+        replay(redis_client, args.id)
     finally:
         redis_client.close()
 
