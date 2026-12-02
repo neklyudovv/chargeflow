@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 import clickhouse_connect
 
+from .config import PLACEHOLDER_PREFIXES
 from .queries import AnalyticsQueries
 
 
@@ -24,6 +25,13 @@ class ClickHouseStore:
         self.readonly = readonly
         if not settings.clickhouse_url:
             raise ValueError("CLICKHOUSE_URL is required")
+        if not settings.clickhouse_database:
+            raise ValueError("CLICKHOUSE_DATABASE must be configured")
+        username = settings.clickhouse_read_username if readonly else settings.clickhouse_username
+        password = settings.clickhouse_read_password if readonly else settings.clickhouse_password
+        if not username or not password or password.lower().startswith(PLACEHOLDER_PREFIXES):
+            principal = "read" if readonly else "writer"
+            raise ValueError(f"ClickHouse {principal} credentials must be configured")
         self.client = self._connect(settings.clickhouse_database if readonly else "default")
         self.queries = AnalyticsQueries(self.client)
 
@@ -40,6 +48,7 @@ class ClickHouseStore:
             database=database,
             connect_timeout=5,
             send_receive_timeout=10,
+            autogenerate_session_id=False,
             settings={
                 "max_execution_time": self.settings.query_max_execution_time,
                 "max_rows_to_read": self.settings.query_max_rows_to_read,
@@ -54,6 +63,12 @@ class ClickHouseStore:
         database = self.settings.clickhouse_database
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", database):
             raise ValueError("invalid ClickHouse database name")
+        read_username = self.settings.clickhouse_read_username
+        read_password = self.settings.clickhouse_read_password
+        if read_password.lower().startswith(PLACEHOLDER_PREFIXES):
+            raise ValueError("ClickHouse read credentials must be non-placeholder")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", read_username):
+            raise ValueError("invalid ClickHouse username")
         self.client.command(f"CREATE DATABASE IF NOT EXISTS `{database}`")
         self.client.close()
         self.client = self._connect(database)
@@ -61,10 +76,7 @@ class ClickHouseStore:
         migrations = Path(__file__).parents[1] / "clickhouse" / "migrations"
         for migration in sorted(migrations.glob("*.sql")):
             self.client.command(migration.read_text())
-        read_username = self.settings.clickhouse_read_username
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", read_username):
-            raise ValueError("invalid ClickHouse username")
-        if self.settings.clickhouse_read_password:
+        if read_password:
             writer_role = f"analytics_writer_{database}"
             reader_role = f"analytics_reader_{database}"
             self.client.command(f"CREATE ROLE IF NOT EXISTS `{writer_role}`")
@@ -73,7 +85,7 @@ class ClickHouseStore:
             self.client.command(f"GRANT SELECT ON `{database}`.* TO `{reader_role}`")
             self.client.command(
                 f"CREATE USER IF NOT EXISTS `{read_username}` IDENTIFIED WITH sha256_password BY {{password:String}}",
-                parameters={"password": self.settings.clickhouse_read_password},
+                parameters={"password": read_password},
             )
             self.client.command(
                 f"ALTER USER `{read_username}` IDENTIFIED WITH sha256_password BY {{password:String}} SETTINGS "
@@ -81,7 +93,7 @@ class ClickHouseStore:
                 f"max_rows_to_read = {self.settings.query_max_rows_to_read} MAX {self.settings.query_max_rows_to_read}, "
                 f"max_result_rows = {self.settings.query_max_result_rows} MAX {self.settings.query_max_result_rows}, "
                 "result_overflow_mode = 'throw' CONST",
-                parameters={"password": self.settings.clickhouse_read_password},
+                parameters={"password": read_password},
             )
             self.client.command(f"GRANT `{reader_role}` TO `{read_username}`")
 
@@ -113,13 +125,19 @@ class ClickHouseStore:
         attempts = payload.get("attempts_to_success", 0)
         if isinstance(attempts, bool) or not isinstance(attempts, int) or not 0 <= attempts < 2 ** 16:
             raise ValueError("attempt count is outside ClickHouse range")
+        provider_response = payload.get("provider_response", {})
+        if not isinstance(provider_response, dict):
+            raise ValueError("provider response must be an object")
+        canceled_reason = payload.get("canceled_reason")
+        if canceled_reason is not None and not isinstance(canceled_reason, str):
+            raise ValueError("cancellation reason must be a string or null")
         return [
             event["event_id"], event["event_type"], event["schema_version"], event["organization_id"], occurred_at,
             int(payload.get("customer_id", 0)), int(payload.get("subscription_id", 0)), int(payload.get("plan_id", 0)),
             int(payload.get("invoice_id", 0)), int(payload.get("payment_attempt_id", 0)), values[0], payload.get("currency", ""),
             values[1], payload.get("movement_type", "none"), payload.get("status", ""),
             json.dumps(payload, separators=(",", ":"), sort_keys=True), int(payload.get("is_recovery", False)),
-            payload.get("provider_response", {}).get("status", ""), attempts, payload.get("canceled_reason", ""),
+            provider_response.get("status", ""), attempts, canceled_reason or "",
         ]
 
     def validate_event(self, event):

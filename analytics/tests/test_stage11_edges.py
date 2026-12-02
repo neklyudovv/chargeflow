@@ -159,10 +159,15 @@ def test_poison_waits_for_budget_and_dlq_failure_stays_pending(analytics_stack, 
     assert redis_client.xpending("chargeflow:events", "analytics")["pending"] == 1
 
 
-def test_unrepresentable_fact_does_not_block_valid_batch(analytics_stack):
+@pytest.mark.parametrize("invalid_fields", [
+    {"amount": "0.00001"},
+    {"provider_response": "malformed"},
+    {"canceled_reason": 123},
+])
+def test_unrepresentable_fact_does_not_block_valid_batch(analytics_stack, invalid_fields):
     store, redis_client, _, _ = analytics_stack
     consumer = Consumer(redis_client, store, consumer_name="representation-edge")
-    invalid = fact("payment.succeeded", "01-05", amount="0.00001", status="success", is_recovery=False)
+    invalid = fact("payment.succeeded", "01-05", status="success", is_recovery=False, **invalid_fields)
     valid = fact("payment.succeeded", "01-06", payment_attempt_id=2, status="success", is_recovery=False)
     for event in (invalid, valid):
         redis_client.xadd("chargeflow:events", {
@@ -225,7 +230,9 @@ def test_read_principal_has_server_side_write_and_read_limits(monkeypatch):
         writer.insert_events([fact("subscription.created", "01-01", subscription_id=index, customer_id=index) for index in (1, 2)])
         parsed = urlparse(settings.clickhouse_url)
         assert parsed.hostname and (parsed.port or (8443 if parsed.scheme == "https" else 8123))
-        app = create_app(settings=settings, redis_client=redis_client)
+        monkeypatch.setenv("CLICKHOUSE_USERNAME", "")
+        monkeypatch.setenv("CLICKHOUSE_PASSWORD", "")
+        app = create_app(settings=Settings(), redis_client=redis_client)
         with TestClient(app) as client:
             assert client.get("/health/").status_code == 200
             query = {"from": "2026-01-01", "to": "2026-02-01", "currency": "USD"}
@@ -240,6 +247,17 @@ def test_read_principal_has_server_side_write_and_read_limits(monkeypatch):
                 app.state.store.client.query("SELECT 1 SETTINGS max_result_rows=10001")
             with pytest.raises(DatabaseError):
                 app.state.store.client.query("SELECT 1 SETTINGS result_overflow_mode='break'")
+        monkeypatch.setenv("CLICKHOUSE_USERNAME", settings.clickhouse_username)
+        monkeypatch.setenv("CLICKHOUSE_PASSWORD", settings.clickhouse_password)
+        monkeypatch.setenv("CLICKHOUSE_READ_USERNAME", "")
+        monkeypatch.setenv("CLICKHOUSE_READ_PASSWORD", "")
+        consumer_store = ClickHouseStore(Settings())
+        try:
+            consumer_store.insert_events([
+                fact("payment.succeeded", "01-02", payment_attempt_id=99, status="success", is_recovery=False),
+            ])
+        finally:
+            consumer_store.close()
     finally:
         writer.client.command(f"DROP USER IF EXISTS `{username}`", use_database=False)
         writer.client.command(f"DROP ROLE IF EXISTS `analytics_reader_{database}`", use_database=False)
@@ -247,3 +265,25 @@ def test_read_principal_has_server_side_write_and_read_limits(monkeypatch):
         writer.client.command(f"DROP DATABASE IF EXISTS `{database}`", use_database=False)
         writer.close()
         redis_client.close()
+
+
+def test_configured_api_connection_failure_is_sanitized(monkeypatch):
+    monkeypatch.setattr(
+        "analytics.app.api.ClickHouseStore",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("secret detail")),
+    )
+    settings = Settings()
+    with pytest.raises(RuntimeError, match="ClickHouse connection failed") as exc_info:
+        with TestClient(create_app(settings=settings, redis_client=object())):
+            pass
+    assert "secret detail" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("readonly", [False, True])
+def test_store_requires_only_the_active_principal(monkeypatch, readonly):
+    active_user = "CLICKHOUSE_READ_USERNAME" if readonly else "CLICKHOUSE_USERNAME"
+    active_password = "CLICKHOUSE_READ_PASSWORD" if readonly else "CLICKHOUSE_PASSWORD"
+    monkeypatch.setenv(active_user, "")
+    monkeypatch.setenv(active_password, "")
+    with pytest.raises(ValueError, match="credentials must be configured"):
+        ClickHouseStore(Settings(), readonly=readonly)

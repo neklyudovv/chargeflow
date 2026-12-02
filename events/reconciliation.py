@@ -120,7 +120,11 @@ payment_attempt_id AS projected_payment_attempt_id,
 toString(amount) AS projected_amount,
 toStringCutToZero(currency) AS projected_currency,
 toString(mrr_delta) AS projected_mrr_delta,
-movement_type AS projected_movement_type, status AS projected_status
+movement_type AS projected_movement_type, status AS projected_status,
+is_recovery AS projected_is_recovery,
+decline_reason AS projected_decline_reason,
+attempts_to_success AS projected_attempts_to_success,
+canceled_reason AS projected_canceled_reason
 FROM billing_events FINAL
 WHERE event_id IN ({placeholders})
 FORMAT JSONEachRow""",
@@ -173,11 +177,28 @@ FORMAT JSONEachRow""",
                 "currency": source_payload.get("currency") or "",
                 "movement_type": source_payload.get("movement_type") or "none",
                 "status": source_payload.get("status") or "",
+                "decline_reason": (
+                    source_payload.get("provider_response", {}).get("status", "")
+                    if isinstance(source_payload.get("provider_response", {}), dict)
+                    else ""
+                ),
+                "canceled_reason": source_payload.get("canceled_reason") or "",
             }
             for field, source in string_sources.items():
                 result_field = f"projected_{field}" if f"projected_{field}" in row else field
                 if result_field in row:
                     projection_mismatch |= str(row[result_field]) != str(source)
+            integer_sources = {
+                "is_recovery": int(source_payload.get("is_recovery", False)),
+                "attempts_to_success": source_payload.get("attempts_to_success", 0),
+            }
+            for field, source in integer_sources.items():
+                result_field = f"projected_{field}" if f"projected_{field}" in row else field
+                if result_field in row:
+                    try:
+                        projection_mismatch |= int(row[result_field]) != int(source)
+                    except (TypeError, ValueError):
+                        projection_mismatch = True
         if (
             row is None
             or row.get("event_type") != fact.event_type
