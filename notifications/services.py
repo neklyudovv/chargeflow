@@ -94,6 +94,7 @@ def prepare_notifications():
                 organization_id=subscription.organization_id,
                 customer_id=subscription.customer_id,
                 subscription_id=subscription.pk,
+                renewal_period_end=subscription.current_period_end,
                 kind=Notification.Kind.RENEWAL_SOON,
             )
             subscription.renewal_notification_period_end = subscription.current_period_end
@@ -103,6 +104,8 @@ def prepare_notifications():
 
 
 def deliver(notification_id):
+    if transaction.get_connection().in_atomic_block:
+        raise RuntimeError("Notification delivery cannot run inside a transaction")
     if not settings.NOTIFICATIONS_ENABLED:
         return False
     now = timezone.now()
@@ -145,7 +148,7 @@ def deliver(notification_id):
             current = timezone.now()
             if not current < subscription.current_period_end <= current + timedelta(days=3):
                 subscription = None
-            elif subscription.renewal_notification_period_end != subscription.current_period_end:
+            elif notification.renewal_period_end != subscription.current_period_end:
                 subscription = None
         if subscription is not None:
             context = {

@@ -19,6 +19,7 @@ class Notification(models.Model):
     customer_id = models.BigIntegerField()
     invoice_id = models.BigIntegerField(null=True)
     subscription_id = models.BigIntegerField(null=True)
+    renewal_period_end = models.DateTimeField(null=True)
     kind = models.CharField(max_length=32, choices=Kind.choices)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     attempts = models.PositiveIntegerField(default=0)
