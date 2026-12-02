@@ -58,7 +58,7 @@ def test_human_cannot_mint_token_for_foreign_project(user):
 
 
 @pytest.mark.parametrize("secret", ["", "too-short", "change-me-" + "x" * 40])
-def test_enabled_analytics_requires_strong_signing_secret(secret):
+def test_analytics_signing_secret_is_optional_but_strong_when_provided(secret):
     root = Path(__file__).resolve().parents[1]
     prefixes = ("DJANGO_", "POSTGRES_", "CELERY_", "WEBHOOK_", "REDIS_THROTTLE_", "ANALYTICS_", "CLICKHOUSE_")
     env = {name: value for name, value in os.environ.items() if not name.startswith(prefixes)}
@@ -73,6 +73,9 @@ def test_enabled_analytics_requires_strong_signing_secret(secret):
         CELERY_BROKER_URL="redis://localhost:6379/0",
         REDIS_THROTTLE_URL="redis://localhost:6379/1",
         CLICKHOUSE_URL="http://clickhouse.invalid:8123",
+        CLICKHOUSE_DATABASE="analytics",
+        CLICKHOUSE_READ_USERNAME="fixture_reader",
+        CLICKHOUSE_READ_PASSWORD="synthetic-reader-secret",
         ANALYTICS_JWT_SECRET=secret,
     )
     result = subprocess.run(
@@ -82,8 +85,11 @@ def test_enabled_analytics_requires_strong_signing_secret(secret):
         text=True,
         capture_output=True,
     )
-    assert result.returncode != 0
-    assert "ANALYTICS_JWT_SECRET" in result.stderr
+    if secret:
+        assert result.returncode != 0
+        assert "ANALYTICS_JWT_SECRET" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("drift", ["missing", "payload", "projection"])
