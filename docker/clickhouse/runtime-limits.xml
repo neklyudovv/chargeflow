@@ -1,6 +1,6 @@
 <clickhouse>
     <background_schedule_pool_size>4</background_schedule_pool_size>
-    <max_thread_pool_size>100</max_thread_pool_size>
+    <max_thread_pool_size>1000</max_thread_pool_size>
     <max_thread_pool_free_size>20</max_thread_pool_free_size>
     <mark_cache_size>134217728</mark_cache_size>
     <uncompressed_cache_size>0</uncompressed_cache_size>
