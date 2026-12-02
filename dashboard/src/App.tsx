@@ -236,14 +236,16 @@ export function App() {
   const queryError = queries.find((query) => query.error)?.error;
 
   async function exportCsv() {
-    const sequence = session.connectionId;
+    if (!session) return;
+    const activeSession = session;
+    const sequence = activeSession.connectionId;
     exportController.current?.abort();
     const controller = new AbortController();
     exportController.current = controller;
     setExporting(true);
     setExportError('');
     try {
-      const blob = await fetchOverviewCsv(session.accessToken, filters, controller.signal);
+      const blob = await fetchOverviewCsv(activeSession.accessToken, filters, controller.signal);
       if (controller.signal.aborted || connectionSequence.current !== sequence) return;
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
