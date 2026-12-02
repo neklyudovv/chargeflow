@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 
-from test_stage11_acceptance import auth, fact, stack
+from analytics.tests.test_stage11_acceptance import auth, fact, stack
 
 
 def fields(event):
@@ -95,9 +95,11 @@ def test_rolling_churn_and_recovery_use_their_own_cohorts(stack):
     store.insert_events([
         fact('subscription.created', '01-01', mrr_delta='12.50', movement_type='new'),
         fact('subscription.canceled', '01-20', status='canceled', canceled_at='2026-01-20T00:00:00+00:00', canceled_reason='non_payment', mrr_delta='-12.50', movement_type='churn'),
-        fact('payment.failed', '01-30', status='failed', provider_response={'status': 'declined'}),
-        fact('payment.succeeded', '02-01', payment_attempt_id=2, status='success', is_recovery=True),
-        fact('payment.failed', '02-01', invoice_id=2, payment_attempt_id=3, status='failed', provider_response={'status': 'declined'}),
+        fact('subscription.created', '01-29', subscription_id=2, customer_id=2, mrr_delta='12.50', movement_type='new'),
+        fact('subscription.created', '02-01', subscription_id=3, customer_id=3, mrr_delta='12.50', movement_type='new'),
+        fact('payment.failed', '01-30', subscription_id=2, customer_id=2, status='failed', provider_response={'status': 'declined'}),
+        fact('payment.succeeded', '02-01', subscription_id=2, customer_id=2, payment_attempt_id=2, status='success', is_recovery=True),
+        fact('payment.failed', '02-01', subscription_id=3, customer_id=3, invoice_id=2, payment_attempt_id=3, status='failed', provider_response={'status': 'declined'}),
     ])
     query = {'from': '2026-02-01', 'to': '2026-02-02', 'currency': 'USD'}
     overview = client.get('/v1/overview', params=query, headers=auth()).json()['data']
