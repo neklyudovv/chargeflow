@@ -23,5 +23,8 @@ class Command(BaseCommand):
         facts = AnalyticsFact.objects.filter(
             occurred_at__gte=datetime.combine(since, time.min, tzinfo=timezone.utc),
         ).order_by("id")
-        sent = replay_facts(facts, settings.REDIS_EVENTS_URL)
+        try:
+            sent = replay_facts(facts, settings.REDIS_EVENTS_URL)
+        except ValueError as exc:
+            raise CommandError(str(exc)) from exc
         self.stdout.write(f"replayed {sent} analytics facts")

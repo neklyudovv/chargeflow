@@ -161,7 +161,7 @@ def test_reconciliation_uses_projection_defaults_for_thin_facts(organization):
         "amount": "0.0000",
         "currency": "",
         "mrr_delta": "0.0000",
-        "movement_type": "",
+        "movement_type": "none",
         "status": "",
     }
     with (
