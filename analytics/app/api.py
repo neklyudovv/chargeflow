@@ -81,7 +81,7 @@ def create_app(settings=None, store=None, redis_client=None):
             try:
                 application.state.store = ClickHouseStore(settings, readonly=True)
             except Exception:
-                application.state.store = None
+                raise RuntimeError("ClickHouse connection failed") from None
         if supplied_redis is None and settings.analytics_redis_url:
             application.state.redis = Redis.from_url(settings.analytics_redis_url, decode_responses=True, socket_connect_timeout=3, socket_timeout=3)
         yield

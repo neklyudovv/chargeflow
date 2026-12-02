@@ -177,6 +177,52 @@ def test_reconciliation_uses_projection_defaults_for_thin_facts(organization):
     replay.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("event_type", "payload", "projected_field", "projected_value"),
+    [
+        (
+            "payment.failed",
+            {"amount": "7.25", "provider_response": {"status": "declined"}},
+            "projected_decline_reason",
+            "failed",
+        ),
+        ("invoice.paid", {"total": "8.50", "attempts_to_success": 3}, "projected_attempts_to_success", 1),
+        (
+            "subscription.canceled",
+            {"mrr_delta": "-9.75", "canceled_reason": "voluntary"},
+            "projected_canceled_reason",
+            "non_payment",
+        ),
+    ],
+)
+def test_reconciliation_repairs_promoted_metric_drift(
+    organization, event_type, payload, projected_field, projected_value,
+):
+    event = record_event(organization.pk, event_type, payload)
+    projected = {
+        "event_id": str(event.event_id),
+        "event_type": event.event_type,
+        "schema_version": event.schema_version,
+        "organization_id": event.organization_id,
+        "occurred_at": event.occurred_at.isoformat(),
+        "payload": event.payload,
+        projected_field: projected_value,
+    }
+    with (
+        override_settings(REDIS_EVENTS_URL="redis://events.invalid"),
+        patch("events.reconciliation.clickhouse_query", side_effect=[
+            [{"event_count": 1, "payment_amount": "0"}],
+            [projected],
+        ]),
+        patch("events.reconciliation.replay_facts") as replay,
+    ):
+        groups, repaired = reconcile_analytics()
+    assert (groups, repaired) == (1, 1)
+    replayed = replay.call_args.args[0][0]
+    assert replayed.event_type == event_type
+    assert replayed.payload == payload
+
+
 def test_reconciliation_compares_payment_totals_per_currency(organization):
     usd = record_event(organization.pk, "payment.succeeded", {"amount": "10", "currency": "USD"})
     eur = record_event(organization.pk, "payment.succeeded", {"amount": "20", "currency": "EUR"})

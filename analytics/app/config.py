@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 
+PLACEHOLDER_PREFIXES = ("your-", "change-me", "changeme", "replace-me")
+
+
 def _positive_int(name, default):
     try:
         value = int(os.environ.get(name, default))
@@ -63,9 +66,18 @@ class Settings:
             "CLICKHOUSE_USERNAME": self.clickhouse_username,
             "CLICKHOUSE_READ_USERNAME": self.clickhouse_read_username,
         }.items():
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+            if value and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
                 raise ValueError(f"{name} is invalid")
-        if self.clickhouse_url and self.clickhouse_read_username == self.clickhouse_username:
+        if (
+            self.clickhouse_username
+            and self.clickhouse_read_username
+            and self.clickhouse_read_username == self.clickhouse_username
+        ):
             raise ValueError("ClickHouse read principal must differ from writer")
+        if self.clickhouse_url and (
+            len(self.analytics_jwt_secret.encode()) < 32
+            or self.analytics_jwt_secret.lower().startswith(PLACEHOLDER_PREFIXES)
+        ):
+            raise ValueError("ANALYTICS_JWT_SECRET must be at least 32 bytes and non-placeholder")
         if not self.consumer_heartbeat_path.startswith("/"):
             raise ValueError("ANALYTICS_CONSUMER_HEARTBEAT_PATH must be absolute")
