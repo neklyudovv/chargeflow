@@ -1,3 +1,6 @@
+import jwt
+
+from django.conf import settings
 from django.contrib.auth import authenticate
 from django.db import transaction
 from django.utils import timezone
@@ -11,13 +14,14 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.api.serializers import (
-    AcceptInvitationRequest, ApiKeyCreatedResponse, ApiKeyFilters, ApiKeyResponse,
+    AcceptInvitationRequest, AnalyticsTokenResponse, ApiKeyCreatedResponse, ApiKeyFilters, ApiKeyResponse,
     CreateApiKeyRequest, CreateCustomerRequest, CreateInvitationRequest, CreateOrganizationRequest,
     CustomerFilters, CustomerResponse, EntitlementResponse, InvitationCreatedResponse, InvitationFilters, InvitationResponse,
     LoginRequest, LoginResponse, MeResponse, MembershipFilters, MembershipResponse,
     OrganizationCreatedResponse, OrganizationResponse, RegisterRequest, RegisterResponse, UpdateCustomerRequest,
 )
 from accounts.models import ApiKey, Customer, Invitation, Organization, OrganizationMembership, User
+from accounts.authentication import ProjectPrincipal
 from accounts.permissions import IsHuman, IsOrgAdmin, ProjectAccess
 from accounts.request_context import get_request_organization
 from accounts.throttling import AuthRateThrottle
@@ -69,6 +73,50 @@ class LoginView(APIView):
             return response
         token, _ = Token.objects.get_or_create(user=user)
         return Response(LoginResponse({"token": token.key}).data)
+
+
+class AnalyticsTokenView(APIView):
+    organization_scoped = True
+
+    @extend_schema(
+        operation_id="createAnalyticsToken", tags=["Analytics"], summary="Create an analytics access token",
+        description="", request=None, responses={200: AnalyticsTokenResponse, 503: ErrorResponse},
+    )
+    def post(self, request):
+        if not isinstance(request.user, ProjectPrincipal) and not request.user.memberships.exists():
+            # pre-membership owners can exist only on installations upgraded from the legacy project model
+            OrganizationMembership.objects.bulk_create([
+                OrganizationMembership(organization=organization, user=request.user, role=OrganizationMembership.Role.OWNER)
+                for organization in Organization.objects.filter(owner=request.user)
+            ], ignore_conflicts=True)
+        organization = get_request_organization(request)
+        if organization is None:
+            raise APIError("organization_required", "Select an organization for this operation.")
+        if not settings.ANALYTICS_JWT_SECRET:
+            raise APIError("service_unavailable", "Analytics token signing is not configured.", status_code=503)
+        now = int(timezone.now().timestamp())
+        if isinstance(request.user, ProjectPrincipal):
+            subject = f"api_key:{request.auth.pk}"
+            role = request.user.scope
+        else:
+            membership = getattr(request, "membership", None)
+            subject = f"user:{request.user.pk}"
+            role = membership.role
+        token = jwt.encode({
+            "org_id": organization.pk,
+            "sub": subject,
+            "role": role,
+            "aud": "analytics",
+            "iat": now,
+            "exp": now + 600,
+        }, settings.ANALYTICS_JWT_SECRET, algorithm="HS256")
+        response = Response(AnalyticsTokenResponse({
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": 600,
+        }).data)
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 @extend_schema(auth=[{"tokenAuth": []}])

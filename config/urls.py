@@ -3,7 +3,7 @@ from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 from rest_framework.routers import SimpleRouter
 
-from accounts.api.views import AcceptInvitationView, ApiKeyViewSet, CustomerViewSet, InvitationViewSet, LoginView, MemberViewSet, MeView, OrganizationViewSet, RegisterView
+from accounts.api.views import AcceptInvitationView, AnalyticsTokenView, ApiKeyViewSet, CustomerViewSet, InvitationViewSet, LoginView, MemberViewSet, MeView, OrganizationViewSet, RegisterView
 from config.health import HealthView
 from events.api.views import EventViewSet
 from invoices.api.views import InvoiceViewSet
@@ -34,6 +34,7 @@ urlpatterns = [
     path("api/redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
     path("api/v1/auth/register/", RegisterView.as_view(), name="register"),
     path("api/v1/auth/login/", LoginView.as_view(), name="login"),
+    path("api/v1/analytics/token/", AnalyticsTokenView.as_view(), name="analytics-token"),
     path("api/v1/me/", MeView.as_view(), name="me"),
     path("api/v1/invitations/accept/", AcceptInvitationView.as_view(), name="invitations-accept"),
     path("api/v1/webhooks/payments/", WebhookView.as_view(), name="payments-webhook"),
