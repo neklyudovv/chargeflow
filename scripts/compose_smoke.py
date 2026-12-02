@@ -45,9 +45,10 @@ while time.monotonic() < deadline:
 else:
     raise RuntimeError("analytics projection did not contain the settled payment")
 
+smtp_fixture_port = os.environ.get("SMTP_FIXTURE_PORT", "8025")
 deadline = time.monotonic() + 45
 while time.monotonic() < deadline:
-    with urlopen("http://127.0.0.1:8025/api/v1/messages", timeout=10) as response:
+    with urlopen(f"http://127.0.0.1:{smtp_fixture_port}/api/v1/messages", timeout=10) as response:
         mailbox = json.load(response)
     if mailbox.get("total", 0) >= 1:
         break

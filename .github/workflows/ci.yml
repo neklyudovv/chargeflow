@@ -99,14 +99,39 @@ jobs:
       - name: Migrate
         run: python manage.py migrate --noinput
       - name: Start worker
-        run: celery -A config worker -Q io,batch --loglevel=info --concurrency=1 > worker.log 2>&1 &
+        run: |
+          celery -A config worker -Q io,batch --loglevel=info --concurrency=1 > worker.log 2>&1 &
+          echo $! > worker.pid
       - name: Run the billing chain through the worker
         run: python scripts/e2e_chain.py
         env:
           PYTHONPATH: .
+      - name: Restart worker with deterministic declines
+        run: |
+          kill "$(cat worker.pid)"
+          for attempt in $(seq 1 30); do
+            if ! kill -0 "$(cat worker.pid)" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if kill -0 "$(cat worker.pid)" 2>/dev/null; then
+            exit 1
+          fi
+          rm worker.pid
+          PAYMENT_FAILURE_RATE=1 celery -A config worker -Q io,batch --loglevel=info --concurrency=1 > dunning-worker.log 2>&1 &
+          echo $! > dunning-worker.pid
+      - name: Run the 1/3/7 policy through the worker
+        run: python scripts/e2e_policy.py
+        env:
+          PYTHONPATH: .
       - name: Worker log
         if: always()
-        run: cat worker.log
+        run: |
+          if test -f worker.pid; then kill "$(cat worker.pid)" 2>/dev/null || true; fi
+          if test -f dunning-worker.pid; then kill "$(cat dunning-worker.pid)" 2>/dev/null || true; fi
+          cat worker.log
+          if test -f dunning-worker.log; then cat dunning-worker.log; fi
 
   analytics:
     runs-on: ubuntu-latest
@@ -133,8 +158,8 @@ jobs:
       CLICKHOUSE_URL: http://127.0.0.1:8123
       CLICKHOUSE_USERNAME: analytics_writer
       CLICKHOUSE_PASSWORD: synthetic-clickhouse-writer
-      CLICKHOUSE_READ_USERNAME: analytics_writer
-      CLICKHOUSE_READ_PASSWORD: synthetic-clickhouse-writer
+      CLICKHOUSE_READ_USERNAME: analytics_read
+      CLICKHOUSE_READ_PASSWORD: synthetic-clickhouse-read
       CLICKHOUSE_DATABASE: analytics
       REDIS_EVENTS_URL: redis://127.0.0.1:6379/0
       ANALYTICS_REDIS_URL: redis://127.0.0.1:6379/1
@@ -172,6 +197,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npm audit --audit-level=high
 
   dependency-audit:
     runs-on: ubuntu-latest
