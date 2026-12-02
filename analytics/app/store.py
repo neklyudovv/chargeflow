@@ -1,0 +1,122 @@
+import json
+import re
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from urllib.parse import urlparse
+
+import clickhouse_connect
+
+
+COLUMNS = [
+    "event_id", "event_type", "schema_version", "organization_id", "occurred_at",
+    "customer_id", "subscription_id", "plan_id", "invoice_id", "payment_attempt_id",
+    "amount", "currency", "mrr_delta", "movement_type", "status", "payload",
+]
+
+
+class ClickHouseStore:
+    def __init__(self, settings, readonly=False):
+        self.settings = settings
+        self.readonly = readonly
+        self.client = self._connect(settings.clickhouse_database if readonly else "default")
+
+    def _connect(self, database):
+        parsed = urlparse(self.settings.clickhouse_url)
+        username = self.settings.clickhouse_read_username if self.readonly else self.settings.clickhouse_username
+        password = self.settings.clickhouse_read_password if self.readonly else self.settings.clickhouse_password
+        return clickhouse_connect.get_client(
+            host=parsed.hostname or "127.0.0.1",
+            port=parsed.port or (8443 if parsed.scheme == "https" else 8123),
+            secure=parsed.scheme == "https",
+            username=username,
+            password=password,
+            database=database,
+            connect_timeout=5,
+            send_receive_timeout=10,
+            settings={
+                "max_execution_time": self.settings.query_max_execution_time,
+                "max_rows_to_read": self.settings.query_max_rows_to_read,
+                "max_result_rows": self.settings.query_max_result_rows,
+                "result_overflow_mode": "throw",
+            } if self.readonly else {},
+        )
+
+    def migrate(self):
+        if self.readonly:
+            raise PermissionError("read-only store cannot migrate")
+        database = self.settings.clickhouse_database
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", database):
+            raise ValueError("invalid ClickHouse database name")
+        self.client.command(f"CREATE DATABASE IF NOT EXISTS `{database}`")
+        self.client.close()
+        self.client = self._connect(database)
+        migration = Path(__file__).parents[1] / "clickhouse" / "migrations" / "001_billing_events.sql"
+        self.client.command(migration.read_text())
+        read_username = self.settings.clickhouse_read_username
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", read_username):
+            raise ValueError("invalid ClickHouse username")
+        if self.settings.clickhouse_read_password:
+            writer_role = f"analytics_writer_{database}"
+            reader_role = f"analytics_reader_{database}"
+            self.client.command(f"CREATE ROLE IF NOT EXISTS `{writer_role}`")
+            self.client.command(f"CREATE ROLE IF NOT EXISTS `{reader_role}`")
+            self.client.command(f"GRANT INSERT, SELECT ON `{database}`.* TO `{writer_role}`")
+            self.client.command(f"GRANT SELECT ON `{database}`.* TO `{reader_role}`")
+            self.client.command(
+                f"CREATE USER IF NOT EXISTS `{read_username}` IDENTIFIED WITH sha256_password BY {{password:String}}",
+                parameters={"password": self.settings.clickhouse_read_password},
+            )
+            self.client.command(
+                f"ALTER USER `{read_username}` IDENTIFIED WITH sha256_password BY {{password:String}} SETTINGS "
+                f"readonly = 1, max_execution_time = {self.settings.query_max_execution_time} MAX {self.settings.query_max_execution_time}, "
+                f"max_rows_to_read = {self.settings.query_max_rows_to_read} MAX {self.settings.query_max_rows_to_read}, "
+                f"max_result_rows = {self.settings.query_max_result_rows} MAX {self.settings.query_max_result_rows}, "
+                "result_overflow_mode = 'throw'",
+                parameters={"password": self.settings.clickhouse_read_password},
+            )
+            self.client.command(f"GRANT `{reader_role}` TO `{read_username}`")
+
+    def insert_events(self, events):
+        rows = []
+        for event in events:
+            payload = event["payload"]
+            rows.append([
+                event["event_id"], event["event_type"], event["schema_version"], event["organization_id"],
+                datetime.fromisoformat(event["occurred_at"].replace("Z", "+00:00")),
+                int(payload.get("customer_id", 0)), int(payload.get("subscription_id", 0)),
+                int(payload.get("plan_id", 0)), int(payload.get("invoice_id", 0)),
+                int(payload.get("payment_attempt_id", 0)),
+                Decimal(str(payload.get("amount", payload.get("total", "0")))), payload.get("currency", ""),
+                Decimal(str(payload.get("mrr_delta", "0"))), payload.get("movement_type", "none"),
+                payload.get("status", ""), json.dumps(payload, separators=(",", ":"), sort_keys=True),
+            ])
+        if rows:
+            self.client.insert(f"`{self.settings.clickhouse_database}`.billing_events", rows, column_names=COLUMNS)
+
+    def facts(self, organization_id, currency, before):
+        result = self.client.query(
+            """SELECT event_id, event_type, occurred_at, customer_id, subscription_id,
+                      plan_id, invoice_id, payment_attempt_id, amount, mrr_delta,
+                      movement_type, status, payload
+               FROM billing_events FINAL
+               WHERE organization_id = {organization_id:UInt64}
+                 AND currency = {currency:String}
+                 AND occurred_at < {before:DateTime64(6)}""",
+            parameters={"organization_id": organization_id, "currency": currency, "before": before},
+        )
+        facts = []
+        for row in result.result_rows:
+            item = dict(zip(["event_id", "event_type", "occurred_at", "customer_id", "subscription_id", "plan_id", "invoice_id", "payment_attempt_id", "amount", "mrr_delta", "movement_type", "status", "payload"], row, strict=True))
+            item["event_id"] = str(item["event_id"])
+            if item["occurred_at"].tzinfo is None:
+                item["occurred_at"] = item["occurred_at"].replace(tzinfo=timezone.utc)
+            item["payload"] = json.loads(item["payload"])
+            facts.append(item)
+        return facts
+
+    def ping(self):
+        return self.client.ping()
+
+    def close(self):
+        self.client.close()
