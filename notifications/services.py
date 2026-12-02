@@ -1,3 +1,4 @@
+import smtplib
 from datetime import timedelta
 
 from django.conf import settings
@@ -111,7 +112,16 @@ def deliver(notification_id):
     now = timezone.now()
     with transaction.atomic():
         notification = Notification.objects.select_for_update().filter(pk=notification_id).first()
-        if notification is None or notification.status != Notification.Status.PENDING:
+        if (
+            notification is None
+            or notification.status != Notification.Status.PENDING
+            or notification.next_attempt_at > now
+        ):
+            return False
+        if notification.attempts >= settings.NOTIFICATION_MAX_ATTEMPTS:
+            notification.status = Notification.Status.FAILED
+            notification.completed_at = now
+            notification.save(update_fields=["status", "completed_at"])
             return False
         notification.status = Notification.Status.SENDING
         notification.attempts += 1
@@ -176,9 +186,37 @@ def deliver(notification_id):
         )
         if connection.send_messages([message]) != 1:
             outcome = Notification.Status.FAILED
-    except Exception:
-        outcome = Notification.Status.UNKNOWN
+    except Exception as exc:
+        code = None
+        if type(exc) in (
+            smtplib.SMTPConnectError,
+            smtplib.SMTPHeloError,
+            smtplib.SMTPAuthenticationError,
+            smtplib.SMTPSenderRefused,
+            smtplib.SMTPDataError,
+        ):
+            code = exc.smtp_code
+        elif isinstance(exc, smtplib.SMTPRecipientsRefused) and len(exc.recipients) == 1:
+            refusal = next(iter(exc.recipients.values()))
+            if isinstance(refusal, tuple) and len(refusal) == 2:
+                code = refusal[0]
+        if isinstance(code, int) and not isinstance(code, bool) and 400 <= code < 500:
+            if notification.attempts < settings.NOTIFICATION_MAX_ATTEMPTS:
+                Notification.objects.filter(pk=notification.pk, status=Notification.Status.SENDING).update(
+                    status=Notification.Status.PENDING,
+                    next_attempt_at=timezone.now() + timedelta(
+                        seconds=settings.NOTIFICATION_RETRY_DELAYS[notification.attempts - 1],
+                    ),
+                    completed_at=None,
+                )
+                return False
+            outcome = Notification.Status.FAILED
+        elif isinstance(code, int) and not isinstance(code, bool) and 500 <= code < 600:
+            outcome = Notification.Status.FAILED
+        else:
+            outcome = Notification.Status.UNKNOWN
     Notification.objects.filter(pk=notification.pk, status=Notification.Status.SENDING).update(
-        status=outcome, completed_at=timezone.now(),
+        status=outcome,
+        completed_at=timezone.now(),
     )
     return outcome == Notification.Status.SENT

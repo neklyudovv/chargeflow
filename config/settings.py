@@ -377,6 +377,21 @@ if NOTIFICATIONS_ENABLED:
         raise ImproperlyConfigured("DEFAULT_FROM_EMAIL must be a valid email address") from None
 NOTIFICATION_BATCH_SIZE = ranged_int("NOTIFICATION_BATCH_SIZE", 100, 1, 500)
 NOTIFICATION_CLAIM_TIMEOUT_SECONDS = ranged_int("NOTIFICATION_CLAIM_TIMEOUT_SECONDS", 300, 60, 3600)
+NOTIFICATION_MAX_ATTEMPTS = ranged_int("NOTIFICATION_MAX_ATTEMPTS", 3, 1, 10)
+try:
+    NOTIFICATION_RETRY_DELAYS = tuple(int(value) for value in os.environ.get(
+        "NOTIFICATION_RETRY_DELAYS", "60,300",
+    ).split(","))
+except ValueError:
+    raise ImproperlyConfigured("NOTIFICATION_RETRY_DELAYS must be comma-separated seconds") from None
+if (
+    not NOTIFICATION_RETRY_DELAYS
+    or any(value < 1 or value > 86400 for value in NOTIFICATION_RETRY_DELAYS)
+    or any(left >= right for left, right in zip(NOTIFICATION_RETRY_DELAYS, NOTIFICATION_RETRY_DELAYS[1:]))
+):
+    raise ImproperlyConfigured("NOTIFICATION_RETRY_DELAYS must contain increasing values between 1 and 86400")
+if len(NOTIFICATION_RETRY_DELAYS) < NOTIFICATION_MAX_ATTEMPTS - 1:
+    raise ImproperlyConfigured("NOTIFICATION_RETRY_DELAYS must cover every retry")
 NOTIFICATION_RETENTION_DAYS = 7
 
 CELERY_BEAT_SCHEDULE = {

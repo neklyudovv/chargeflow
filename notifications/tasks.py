@@ -16,8 +16,11 @@ def deliver_notification(notification_id):
 @shared_task
 def sweep_notifications():
     prepare_notifications()
-    pending = Notification.objects.filter(status=Notification.Status.PENDING).order_by(
-        "created_at",
+    pending = Notification.objects.filter(
+        status=Notification.Status.PENDING,
+        next_attempt_at__lte=timezone.now(),
+    ).order_by(
+        "next_attempt_at",
     ).values_list("pk", flat=True)[:settings.NOTIFICATION_BATCH_SIZE]
     for notification_id in pending:
         deliver_notification.delay(notification_id)

@@ -271,15 +271,20 @@ and on a subscription for its lifetime, including the last renewal period end,
 so pruning terminal logs or outbox rows cannot recreate mail.
 
 An SMTP claim commits before network I/O. A confirmed send is `sent`; a backend
-reporting zero messages sent is `failed`. All backend exceptions, including an
-explicit SMTP rejection, conservatively become `unknown`. A timeout or interrupted
-claim is `unknown` and is never retried automatically because the SMTP server
-may already have accepted the message. This provides durable at-most-one
-automatic attempt, not exactly-once delivery; ambiguous mail can be lost.
+reporting zero messages sent is `failed`. An unequivocal SMTP 4xx rejection is
+retried on the same notification row with a bounded budget of three total
+attempts and default delays of 60 and 300 seconds. An unequivocal SMTP 5xx
+rejection is terminal `failed`. Timeouts, disconnects, malformed responses and
+other outcomes that may follow acceptance become `unknown` and are never retried
+automatically. Interrupted claims follow the same unknown policy. Delivery does
+not provide exactly-once semantics: rejected attempts may repeat, while ambiguous
+mail can be lost rather than risk a duplicate.
 
 For rollout, apply migrations before starting the backend, beat and dedicated
 `notification_worker`. Notification migration `0002` adds the per-message
-renewal period identity without changing billing rows. The outbox migration
+renewal period identity without changing billing rows; additive migration `0003`
+adds the durable next-attempt timestamp used to resume due retries after broker or
+worker outages. The outbox migration
 marks existing facts as processed, so enabling notifications does not send
 historical billing mail. Facts created
 while notifications are disabled are also skipped. Verify SMTP against a local
@@ -287,7 +292,7 @@ test server before enabling production delivery.
 
 For reversal, first set `NOTIFICATIONS_ENABLED=False`, stop the updated
 processes and back up the database. Run `python manage.py migrate notifications
-zero` to remove both notification migrations, then migrate `events` to `0002`,
+zero` to remove all notification migrations, then migrate `events` to `0002`,
 `invoices` to `0004` and `subscriptions` to `0006` with the updated image. These
 reversals remove notification logs and deduplication metadata but preserve
 billing rows. Restore the previous version
