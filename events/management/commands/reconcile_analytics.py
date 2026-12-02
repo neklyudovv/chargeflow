@@ -23,4 +23,4 @@ class Command(BaseCommand):
             groups, repaired = reconcile_analytics(since)
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
-        self.stdout.write(f"checked {groups} ledger days; replayed {repaired} facts")
+        self.stdout.write(f"checked {groups} ledger currency groups; replayed {repaired} facts")

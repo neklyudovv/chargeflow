@@ -57,7 +57,7 @@ def test_human_cannot_mint_token_for_foreign_project(user):
     assert response.status_code == 403
 
 
-@pytest.mark.parametrize("secret", ["", "too-short"])
+@pytest.mark.parametrize("secret", ["", "too-short", "change-me-" + "x" * 40])
 def test_enabled_analytics_requires_strong_signing_secret(secret):
     root = Path(__file__).resolve().parents[1]
     prefixes = ("DJANGO_", "POSTGRES_", "CELERY_", "WEBHOOK_", "REDIS_THROTTLE_", "ANALYTICS_", "CLICKHOUSE_")
@@ -86,11 +86,21 @@ def test_enabled_analytics_requires_strong_signing_secret(secret):
     assert "ANALYTICS_JWT_SECRET" in result.stderr
 
 
-@pytest.mark.parametrize("corrupt", [False, True])
-def test_reconciliation_logs_drift_and_replays_original_fact(organization, caplog, corrupt):
-    event = record_event(organization.pk, "payment.succeeded", {"amount": "19.99", "currency": "USD"})
+@pytest.mark.parametrize("drift", ["missing", "payload", "projection"])
+def test_reconciliation_logs_drift_and_replays_original_fact(organization, caplog, drift):
+    event = record_event(organization.pk, "payment.succeeded", {
+        "customer_id": 1,
+        "subscription_id": 2,
+        "plan_id": 3,
+        "invoice_id": 4,
+        "amount": "19.99",
+        "currency": "USD",
+        "mrr_delta": "1.25",
+        "movement_type": "none",
+        "status": "success",
+    })
     fact_rows = []
-    if corrupt:
+    if drift == "payload":
         fact_rows = [{
             "event_id": str(event.event_id),
             "event_type": event.event_type,
@@ -98,6 +108,24 @@ def test_reconciliation_logs_drift_and_replays_original_fact(organization, caplo
             "organization_id": event.organization_id,
             "occurred_at": event.occurred_at.isoformat(),
             "payload": '{"amount":"0","currency":"USD"}',
+        }]
+    if drift == "projection":
+        fact_rows = [{
+            "event_id": str(event.event_id),
+            "event_type": event.event_type,
+            "schema_version": event.schema_version,
+            "organization_id": event.organization_id,
+            "occurred_at": event.occurred_at.isoformat(),
+            "payload": event.payload,
+            "customer_id": 999,
+            "subscription_id": 2,
+            "plan_id": 3,
+            "invoice_id": 4,
+            "amount": "19.9900",
+            "currency": "EUR",
+            "mrr_delta": "9.0000",
+            "movement_type": "churn",
+            "status": "failed",
         }]
     with (
         override_settings(
@@ -115,6 +143,56 @@ def test_reconciliation_logs_drift_and_replays_original_fact(organization, caplo
     assert "analytics drift organization=" in caplog.text
     assert all("billing_events FINAL" in call.args[0] for call in query.call_args_list)
     assert [fact.event_id for fact in replay.call_args.args[0]] == [event.event_id]
+
+
+def test_reconciliation_uses_projection_defaults_for_thin_facts(organization):
+    event = record_event(organization.pk, "invoice.paid", {"invoice_id": 4})
+    projected = {
+        "event_id": str(event.event_id),
+        "event_type": event.event_type,
+        "schema_version": event.schema_version,
+        "organization_id": event.organization_id,
+        "occurred_at": event.occurred_at.isoformat(),
+        "payload": event.payload,
+        "customer_id": 0,
+        "subscription_id": 0,
+        "plan_id": 0,
+        "invoice_id": 4,
+        "amount": "0.0000",
+        "currency": "",
+        "mrr_delta": "0.0000",
+        "movement_type": "",
+        "status": "",
+    }
+    with (
+        override_settings(REDIS_EVENTS_URL="redis://events.invalid"),
+        patch("events.reconciliation.clickhouse_query", side_effect=[
+            [{"event_count": 1, "payment_amount": "0", "currency": ""}],
+            [projected],
+        ]),
+        patch("events.reconciliation.replay_facts") as replay,
+    ):
+        groups, repaired = reconcile_analytics()
+    assert (groups, repaired) == (1, 0)
+    replay.assert_not_called()
+
+
+def test_reconciliation_compares_payment_totals_per_currency(organization):
+    usd = record_event(organization.pk, "payment.succeeded", {"amount": "10", "currency": "USD"})
+    eur = record_event(organization.pk, "payment.succeeded", {"amount": "20", "currency": "EUR"})
+    with (
+        override_settings(REDIS_EVENTS_URL="redis://events.invalid"),
+        patch("events.reconciliation.clickhouse_query", side_effect=[
+            [{"event_count": 1, "payment_amount": "20", "currency": "EUR"}],
+            [{"event_count": 1, "payment_amount": "10", "currency": "USD"}],
+            [],
+        ]) as query,
+        patch("events.reconciliation.replay_facts", return_value=2) as replay,
+    ):
+        groups, repaired = reconcile_analytics()
+    assert (groups, repaired) == (2, 2)
+    assert [call.args[1]["param_currency"] for call in query.call_args_list[:2]] == ["EUR", "USD"]
+    assert {fact.event_id for fact in replay.call_args.args[0]} == {usd.event_id, eur.event_id}
 
 
 @pytest.mark.django_db(transaction=True)
