@@ -6,6 +6,8 @@ __pycache__
 db.sqlite3
 db.sqlite3-journal
 frontend/node_modules
+dashboard/node_modules
+dashboard/dist
 *.md
 .env
 .venv
@@ -17,3 +19,5 @@ requirements-dev.txt
 .coverage
 .pytest_cache
 run
+dashboard/test-results
+dashboard/playwright-report
