@@ -107,3 +107,19 @@ def test_rolling_churn_and_recovery_use_their_own_cohorts(stack):
     health = client.get('/v1/payments/health', params=query, headers=auth()).json()['data']
     assert health['recovered_amount'] in ('12.50', '12.5000')
     assert health['recovery_rate'] == 0
+
+
+def test_dlq_runtime_write_error_does_not_ack_original(stack):
+    import pytest
+    from redis.exceptions import RedisError
+    from analytics.app.consumer import Consumer
+
+    store, redis, _, _ = stack
+    consumer = Consumer(redis, store, consumer_name='dlq-write-error')
+    message_id = redis.xadd('chargeflow:events', {'payload': 'not-json'})
+    redis.xreadgroup('analytics', 'dlq-write-error', {'chargeflow:events': '>'}, count=1)
+    redis.xclaim('chargeflow:events', 'analytics', 'dlq-write-error', 0, [message_id], retrycount=6)
+    redis.set('chargeflow:events:dlq', 'wrong-type-fixture')
+    with pytest.raises(RedisError):
+        consumer.process_messages([(message_id, {'payload': 'not-json'})])
+    assert redis.xpending('chargeflow:events', 'analytics')['pending'] == 1
