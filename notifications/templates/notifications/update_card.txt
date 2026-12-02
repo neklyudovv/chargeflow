@@ -1,0 +1,5 @@
+{% autoescape off %}
+Hello {{ customer_name }},
+
+Your payment for {{ plan_name }} failed again. Please contact the company's support to update your card.
+{% endautoescape %}

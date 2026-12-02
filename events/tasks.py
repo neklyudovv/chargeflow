@@ -61,11 +61,15 @@ def publish_outbox():
 
 @shared_task
 def prune_outbox():
+    from notifications.services import prepare_notifications
     from webhooks.services import prepare_deliveries
 
+    prepare_notifications()
     prepare_deliveries()
     cutoff = timezone.now() - timedelta(days=7)
     count, _ = OutboxMessage.objects.filter(
-        published_at__lt=cutoff, webhook_processed_at__isnull=False,
+        published_at__lt=cutoff,
+        notification_processed_at__isnull=False,
+        webhook_processed_at__isnull=False,
     ).filter(webhook_deliveries__isnull=True).delete()
     return count

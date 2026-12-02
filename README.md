@@ -71,7 +71,9 @@ Services write external billing events to the outbox in the transaction that cha
 Celery is for external I/O and the schedule. `charge_invoice` runs on the `io` queue and is handed to the worker with `transaction.on_commit` when an invoice is issued, so it never sees a rolled-back state. The beat cycles run on the `batch` queue and call the same services:
 
 * `publish_outbox` delivers pending billing events after commit and every five seconds when `REDIS_EVENTS_URL` is set
-* `prune_outbox` removes rows published more than seven days ago only after webhook fanout is processed and linked delivery logs are gone
+* `prune_outbox` removes rows published more than seven days ago only after webhook and notification fanout are processed and linked webhook logs are gone
+* `sweep_notifications` prepares customer email from committed billing facts and hands pending work to an isolated notification worker
+* `prune_notifications` removes terminal notification logs after seven days while preserving pending work
 * `run_dunning` retries on days 1, 3 and 7 after the first failure; a failed final retry cancels the subscription for `non_payment`
 * `run_renewals` rolls expired subscriptions into the next period
 * `run_trial_activations` activates trials that have ended
@@ -102,7 +104,7 @@ Provider webhooks use the same settlement path. The request is JSON with this sh
 
 Send `X-Webhook-Signature: t=<unix>,v1=<hex>` where the hex value is HMAC-SHA256 over `<unix>.<raw request bytes>` using `WEBHOOK_SECRET`. Timestamps more than 300 seconds in the past or future, malformed signatures, non-JSON requests, unknown providers, invalid attempt IDs and statuses are rejected. Events are deduplicated by provider and provider event ID; the first committed payload wins. A well-formed event for an unknown payment is acknowledged and retained without changing billing state. Retry deliveries with the same `provider_event_id` and a fresh signed timestamp; body-only signatures are no longer accepted.
 
-Redis is the broker, `celery_worker` consumes the `io` and `batch` queues, `webhook_worker` consumes only outbound webhook work, and `celery_beat` schedules the cycles. Inline tasks are available only when explicitly enabled in DEBUG mode; normal deployments require a broker and workers.
+Redis is the broker, `celery_worker` consumes the `io` and `batch` queues, `webhook_worker` consumes only outbound webhook work, `notification_worker` consumes only email work, and `celery_beat` schedules the cycles. Inline tasks are available only when explicitly enabled in DEBUG mode; normal deployments require a broker and workers.
 
 ### 5. Domain Layer (`domain/`)
 
@@ -134,6 +136,7 @@ Every authenticated request resolves an organization (API key -> `X-Organization
 * `redis` - Celery broker
 * `celery_worker` - background task worker
 * `webhook_worker` - isolated outbound webhook worker
+* `notification_worker` - isolated customer email worker
 * `celery_beat` - scheduler
 
 ## API Endpoints
@@ -194,7 +197,7 @@ The API and Swagger documentation are at `http://localhost:8000/api/docs/`. The 
 For later schema updates, stop the application processes and rerun the one-shot service before restarting them:
 
 ```bash
-docker compose stop backend celery_worker webhook_worker celery_beat
+docker compose stop backend celery_worker webhook_worker notification_worker celery_beat
 docker compose build
 docker compose run --rm migrate
 docker compose up -d --build --wait
@@ -231,7 +234,7 @@ The old `db.sqlite3` file is not deleted or converted automatically. If it conta
 * [x] Dunning / retry logic for failed payments
 * [ ] Real payment provider integration (currently a mock provider)
 * [ ] Invoice PDF generation
-* [ ] Email notifications
+* [x] Email notifications
 * [ ] Reporting / analytics app
 
 ## Outbound webhooks
@@ -243,6 +246,57 @@ Save the signing secret returned at endpoint creation. Verify the HMAC-SHA256 di
 Payloads contain billing IDs and billing facts. Pending snapshots are retained until resolved. Terminal deliveries and attempt logs are retained for seven days by default. Receivers manage their own retention.
 
 Apply migrations before starting the updated backend, billing worker, beat and dedicated `webhook_worker`. To roll back, export required webhook configuration and logs, stop the updated processes, then run `python manage.py migrate webhooks zero` followed by `python manage.py migrate events 0001` with the updated image. Restore the previous version after both commands succeed. Reversal drops webhook endpoints, secrets and delivery history.
+
+## Customer email notifications
+
+Notifications are disabled by default. To enable them, configure `SMTP_HOST`,
+`SMTP_PORT`, `DEFAULT_FROM_EMAIL`, optional SMTP credentials, TLS or SSL as
+appropriate without enabling both, and a timeout from 1 to 60 seconds, then set
+`NOTIFICATIONS_ENABLED=True`. Templates send payment-failed, update-card,
+renewal-soon and subscription-closed messages. They direct customers to the
+company's support and do not assume a payment portal exists. The first invoice
+failure sends payment-failed; the first failed retry sends update-card. Active
+subscriptions get one renewal reminder per period within three days of its end.
+Any committed cancellation sends subscription-closed.
+
+Preparation consumes committed outbox facts and re-reads the current billing
+rows and customer address before delivery. Email contains the existing customer
+name and plan name; SMTP and mailbox copies follow the operator's and recipient's
+retention policies. Notification rows contain only
+organization, customer, invoice and subscription IDs, kind, status, counts and
+timestamps. They never retain addresses, names, rendered messages, provider
+responses or exception text. Terminal rows are kept for seven days; pending
+work is retained. Deduplication markers remain on an invoice for its lifetime
+and on a subscription for its lifetime, including the last renewal period end,
+so pruning terminal logs or outbox rows cannot recreate mail.
+
+An SMTP claim commits before network I/O. A confirmed send is `sent`; a backend
+reporting zero messages sent is `failed`. An unequivocal SMTP 4xx rejection is
+retried on the same notification row with a bounded budget of three total
+attempts and default delays of 60 and 300 seconds. An unequivocal SMTP 5xx
+rejection is terminal `failed`. Timeouts, disconnects, malformed responses and
+other outcomes that may follow acceptance become `unknown` and are never retried
+automatically. Interrupted claims follow the same unknown policy. Delivery does
+not provide exactly-once semantics: rejected attempts may repeat, while ambiguous
+mail can be lost rather than risk a duplicate.
+
+For rollout, apply migrations before starting the backend, beat and dedicated
+`notification_worker`. Notification migration `0002` adds the per-message
+renewal period identity without changing billing rows; additive migration `0003`
+adds the durable next-attempt timestamp used to resume due retries after broker or
+worker outages. The outbox migration
+marks existing facts as processed, so enabling notifications does not send
+historical billing mail. Facts created
+while notifications are disabled are also skipped. Verify SMTP against a local
+test server before enabling production delivery.
+
+For reversal, first set `NOTIFICATIONS_ENABLED=False`, stop the updated
+processes and back up the database. Run `python manage.py migrate notifications
+zero` to remove all notification migrations, then migrate `events` to `0002`,
+`invoices` to `0004` and `subscriptions` to `0006` with the updated image. These
+reversals remove notification logs and deduplication metadata but preserve
+billing rows. Restore the previous version
+only after all reversals succeed.
 
 ## Project access and payment request isolation
 

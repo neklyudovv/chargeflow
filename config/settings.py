@@ -14,7 +14,8 @@ import os
 from pathlib import Path
 
 from celery.schedules import crontab
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.validators import validate_email
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -37,6 +38,13 @@ def ranged_int(name, default, minimum, maximum):
     if not minimum <= value <= maximum:
         raise ImproperlyConfigured(f'{name} must be between {minimum} and {maximum}')
     return value
+
+
+def boolean(name, default):
+    value = os.environ.get(name, default)
+    if value not in ("True", "False"):
+        raise ImproperlyConfigured(f'{name} must be True or False')
+    return value == "True"
 
 
 SECRET_KEY = required('DJANGO_SECRET_KEY', secret=True)
@@ -70,6 +78,7 @@ INSTALLED_APPS = [
     'payments',
     'events',
     'webhooks',
+    'notifications',
 ]
 
 MIDDLEWARE = [
@@ -314,6 +323,7 @@ CELERY_TASK_DEFAULT_QUEUE = "batch"
 CELERY_TASK_ROUTES = {
     "payments.tasks.charge_invoice": {"queue": "io"},
     "webhooks.tasks.*": {"queue": "webhooks"},
+    "notifications.tasks.*": {"queue": "notifications"},
 }
 # with acks_late, prefetching would hold tasks hostage to a slow batch
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
@@ -346,6 +356,44 @@ WEBHOOK_LEASE_SECONDS = ranged_int("WEBHOOK_LEASE_SECONDS", 60, WEBHOOK_TOTAL_TI
 WEBHOOK_BATCH_SIZE = ranged_int("WEBHOOK_BATCH_SIZE", 100, 1, 500)
 WEBHOOK_DELIVERY_RETENTION_DAYS = ranged_int("WEBHOOK_DELIVERY_RETENTION_DAYS", 7, 1, 365)
 
+NOTIFICATIONS_ENABLED = boolean("NOTIFICATIONS_ENABLED", "False")
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = os.environ.get("SMTP_HOST", "").strip()
+EMAIL_PORT = ranged_int("SMTP_PORT", 587, 1, 65535)
+EMAIL_HOST_USER = os.environ.get("SMTP_USERNAME", "")
+EMAIL_HOST_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+EMAIL_USE_TLS = boolean("SMTP_USE_TLS", "True")
+EMAIL_USE_SSL = boolean("SMTP_USE_SSL", "False")
+EMAIL_TIMEOUT = ranged_int("SMTP_TIMEOUT_SECONDS", 10, 1, 60)
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "").strip()
+if EMAIL_USE_TLS and EMAIL_USE_SSL:
+    raise ImproperlyConfigured("SMTP_USE_TLS and SMTP_USE_SSL cannot both be enabled")
+if NOTIFICATIONS_ENABLED and (not EMAIL_HOST or not DEFAULT_FROM_EMAIL):
+    raise ImproperlyConfigured("SMTP_HOST and DEFAULT_FROM_EMAIL are required when notifications are enabled")
+if NOTIFICATIONS_ENABLED:
+    try:
+        validate_email(DEFAULT_FROM_EMAIL)
+    except ValidationError:
+        raise ImproperlyConfigured("DEFAULT_FROM_EMAIL must be a valid email address") from None
+NOTIFICATION_BATCH_SIZE = ranged_int("NOTIFICATION_BATCH_SIZE", 100, 1, 500)
+NOTIFICATION_CLAIM_TIMEOUT_SECONDS = ranged_int("NOTIFICATION_CLAIM_TIMEOUT_SECONDS", 300, 60, 3600)
+NOTIFICATION_MAX_ATTEMPTS = ranged_int("NOTIFICATION_MAX_ATTEMPTS", 3, 1, 10)
+try:
+    NOTIFICATION_RETRY_DELAYS = tuple(int(value) for value in os.environ.get(
+        "NOTIFICATION_RETRY_DELAYS", "60,300",
+    ).split(","))
+except ValueError:
+    raise ImproperlyConfigured("NOTIFICATION_RETRY_DELAYS must be comma-separated seconds") from None
+if (
+    not NOTIFICATION_RETRY_DELAYS
+    or any(value < 1 or value > 86400 for value in NOTIFICATION_RETRY_DELAYS)
+    or any(left >= right for left, right in zip(NOTIFICATION_RETRY_DELAYS, NOTIFICATION_RETRY_DELAYS[1:]))
+):
+    raise ImproperlyConfigured("NOTIFICATION_RETRY_DELAYS must contain increasing values between 1 and 86400")
+if len(NOTIFICATION_RETRY_DELAYS) < NOTIFICATION_MAX_ATTEMPTS - 1:
+    raise ImproperlyConfigured("NOTIFICATION_RETRY_DELAYS must cover every retry")
+NOTIFICATION_RETENTION_DAYS = 7
+
 CELERY_BEAT_SCHEDULE = {
     "publish-outbox": {
         "task": "events.tasks.publish_outbox",
@@ -362,6 +410,14 @@ CELERY_BEAT_SCHEDULE = {
     "prune-webhook-deliveries": {
         "task": "webhooks.tasks.prune_deliveries",
         "schedule": crontab(hour=3, minute=0),
+    },
+    "sweep-notifications": {
+        "task": "notifications.tasks.sweep_notifications",
+        "schedule": 10.0,
+    },
+    "prune-notifications": {
+        "task": "notifications.tasks.prune_notifications",
+        "schedule": crontab(hour=3, minute=15),
     },
     "run-entitlement-boundaries": {
         "task": "subscriptions.tasks.run_entitlement_boundaries",

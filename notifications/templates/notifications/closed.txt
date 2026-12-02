@@ -1,0 +1,5 @@
+{% autoescape off %}
+Hello {{ customer_name }},
+
+Your {{ plan_name }} subscription is closed. Please contact the company's support if you have questions.
+{% endautoescape %}
