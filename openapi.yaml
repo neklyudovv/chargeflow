@@ -5347,6 +5347,1012 @@ paths:
                     message: You do not have permission to perform this action.
                     fields: {}
           description: Forbidden
+  /api/v1/webhook-deliveries/:
+    get:
+      operationId: listWebhookDeliveries
+      summary: List webhook deliveries
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      - in: query
+        name: created_after
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: created_before
+        schema:
+          type: string
+          format: date-time
+      - name: cursor
+        required: false
+        in: query
+        schema:
+          type: string
+          minLength: 1
+      - in: query
+        name: event_type
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - name: page_size
+        required: false
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      - in: query
+        name: status
+        schema:
+          enum:
+          - pending
+          - in_flight
+          - succeeded
+          - failed
+          type: string
+          minLength: 1
+      tags:
+      - Outbound webhooks
+      security:
+      - tokenAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDeliveryPage'
+          description: OK
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
+  /api/v1/webhook-deliveries/{id}/:
+    get:
+      operationId: getWebhookDelivery
+      summary: Get a webhook delivery
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this webhook delivery.
+        required: true
+      tags:
+      - Outbound webhooks
+      security:
+      - tokenAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDeliveryResponse'
+          description: OK
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_found
+                    message: Resource not found.
+                    fields: {}
+          description: Not Found
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
+  /api/v1/webhook-deliveries/{id}/replay/:
+    post:
+      operationId: replayWebhookDelivery
+      summary: Replay a terminal webhook delivery
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this webhook delivery.
+        required: true
+      tags:
+      - Outbound webhooks
+      security:
+      - tokenAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDeliveryResponse'
+          description: OK
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: idempotency_conflict
+                    message: The key is already bound to another request.
+                    fields: {}
+          description: Conflict
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: unsupported_media_type
+                    message: Unsupported request media type.
+                    fields: {}
+          description: Unsupported Media Type
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_found
+                    message: Resource not found.
+                    fields: {}
+          description: Not Found
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
+  /api/v1/webhook-endpoints/:
+    get:
+      operationId: listWebhookEndpoints
+      summary: List webhook endpoints
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      - in: query
+        name: created_after
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: created_before
+        schema:
+          type: string
+          format: date-time
+      - name: cursor
+        required: false
+        in: query
+        schema:
+          type: string
+          minLength: 1
+      - in: query
+        name: enabled
+        schema:
+          type: boolean
+      - name: page_size
+        required: false
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      tags:
+      - Outbound webhooks
+      security:
+      - tokenAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpointPage'
+          description: OK
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
+    post:
+      operationId: createWebhookEndpoint
+      summary: Create a webhook endpoint
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      tags:
+      - Outbound webhooks
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWebhookEndpointRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpointCreatedResponse'
+          description: Created
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: unsupported_media_type
+                    message: Unsupported request media type.
+                    fields: {}
+          description: Unsupported Media Type
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
+  /api/v1/webhook-endpoints/{id}/:
+    get:
+      operationId: getWebhookEndpoint
+      summary: Get a webhook endpoint
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this webhook endpoint.
+        required: true
+      tags:
+      - Outbound webhooks
+      security:
+      - tokenAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpointResponse'
+          description: OK
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_found
+                    message: Resource not found.
+                    fields: {}
+          description: Not Found
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
+    patch:
+      operationId: updateWebhookEndpoint
+      summary: Update or disable a webhook endpoint
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this webhook endpoint.
+        required: true
+      tags:
+      - Outbound webhooks
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWebhookEndpointRequest'
+      security:
+      - tokenAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpointResponse'
+          description: OK
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: unsupported_media_type
+                    message: Unsupported request media type.
+                    fields: {}
+          description: Unsupported Media Type
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_found
+                    message: Resource not found.
+                    fields: {}
+          description: Not Found
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
   /api/v1/webhooks/payments/:
     post:
       operationId: receivePaymentEvent
@@ -5755,6 +6761,26 @@ components:
       - customer_id
       - plan_id
       additionalProperties: false
+    CreateWebhookEndpointRequest:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+          minLength: 1
+          maxLength: 2048
+        event_types:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: ^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$
+          minItems: 1
+      required:
+      - event_types
+      - url
+      additionalProperties: false
     CurrencyEnum:
       enum:
       - AED
@@ -6031,6 +7057,7 @@ components:
       - idempotency_conflict
       - subscription_exists
       - invalid_webhook_signature
+      - webhook_replay_conflict
       - service_unavailable
       - internal_error
       type: string
@@ -6859,6 +7886,25 @@ components:
           maximum: 2147483647
           minimum: 0
       additionalProperties: false
+    UpdateWebhookEndpointRequest:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+          minLength: 1
+          maxLength: 2048
+        event_types:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: ^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$
+          minItems: 1
+        enabled:
+          type: boolean
+      additionalProperties: false
     UserResponse:
       type: object
       properties:
@@ -6870,6 +7916,207 @@ components:
       required:
       - email
       - id
+    WebhookAttemptResponse:
+      type: object
+      properties:
+        number:
+          type: integer
+          readOnly: true
+        started_at:
+          type: string
+          format: date-time
+          readOnly: true
+        completed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          readOnly: true
+        outcome:
+          type: string
+          readOnly: true
+        status_code:
+          type:
+          - integer
+          - 'null'
+          readOnly: true
+      required:
+      - completed_at
+      - number
+      - outcome
+      - started_at
+      - status_code
+    WebhookDeliveryPage:
+      type: object
+      required:
+      - next
+      - previous
+      - results
+      properties:
+        next:
+          type:
+          - string
+          - 'null'
+          format: uri
+        previous:
+          type:
+          - string
+          - 'null'
+          format: uri
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookDeliveryResponse'
+    WebhookDeliveryResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        endpoint_id:
+          type: string
+          format: uuid
+          readOnly: true
+        event_id:
+          type: string
+          format: uuid
+          readOnly: true
+        event_type:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/WebhookDeliveryResponseStatusEnum'
+          readOnly: true
+        attempts:
+          type: integer
+          readOnly: true
+        last_status_code:
+          type:
+          - integer
+          - 'null'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        completed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          readOnly: true
+        attempt_log:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookAttemptResponse'
+          readOnly: true
+      required:
+      - attempt_log
+      - attempts
+      - completed_at
+      - created_at
+      - endpoint_id
+      - event_id
+      - event_type
+      - id
+      - last_status_code
+      - status
+    WebhookDeliveryResponseStatusEnum:
+      enum:
+      - pending
+      - in_flight
+      - succeeded
+      - failed
+      type: string
+    WebhookEndpointCreatedResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        url:
+          type: string
+          format: uri
+          readOnly: true
+        event_types:
+          readOnly: true
+        enabled:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        signing_secret:
+          type: string
+          readOnly: true
+      required:
+      - created_at
+      - enabled
+      - event_types
+      - id
+      - signing_secret
+      - updated_at
+      - url
+    WebhookEndpointPage:
+      type: object
+      required:
+      - next
+      - previous
+      - results
+      properties:
+        next:
+          type:
+          - string
+          - 'null'
+          format: uri
+        previous:
+          type:
+          - string
+          - 'null'
+          format: uri
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookEndpointResponse'
+    WebhookEndpointResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        url:
+          type: string
+          format: uri
+          readOnly: true
+        event_types:
+          readOnly: true
+        enabled:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - enabled
+      - event_types
+      - id
+      - updated_at
+      - url
   securitySchemes:
     ApiKeyAuth:
       type: http
@@ -6894,4 +8141,5 @@ tags:
 - name: Invoices
 - name: Payments
 - name: Events
+- name: Outbound webhooks
 - name: Provider webhooks

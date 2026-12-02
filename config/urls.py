@@ -10,6 +10,7 @@ from invoices.api.views import InvoiceViewSet
 from payments.api.views import PaymentAttemptViewSet, WebhookView
 from plans.api.views import PlanViewSet
 from subscriptions.api.views import SubscriptionViewSet
+from webhooks.api.views import WebhookDeliveryViewSet, WebhookEndpointViewSet
 
 router = SimpleRouter()
 router.register("organizations", OrganizationViewSet, basename="organizations")
@@ -22,6 +23,8 @@ router.register("subscriptions", SubscriptionViewSet, basename="subscriptions")
 router.register("events", EventViewSet, basename="events")
 router.register("invoices", InvoiceViewSet, basename="invoices")
 router.register("payment-attempts", PaymentAttemptViewSet, basename="payment-attempts")
+router.register("webhook-endpoints", WebhookEndpointViewSet, basename="webhook-endpoints")
+router.register("webhook-deliveries", WebhookDeliveryViewSet, basename="webhook-deliveries")
 
 urlpatterns = [
     path("health/", HealthView.as_view(), name="health"),

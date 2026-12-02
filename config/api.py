@@ -17,7 +17,7 @@ ERROR_CODES = (
     "permission_denied", "organization_required", "organization_ambiguous", "organization_forbidden",
     "not_found", "method_not_allowed", "not_acceptable", "unsupported_media_type", "throttled",
     "invalid_transition", "renewal_not_due", "plan_not_active", "invoice_not_payable",
-    "idempotency_conflict", "subscription_exists", "invalid_webhook_signature",
+    "idempotency_conflict", "subscription_exists", "invalid_webhook_signature", "webhook_replay_conflict",
     "service_unavailable", "internal_error",
 )
 

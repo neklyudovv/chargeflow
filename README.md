@@ -71,7 +71,7 @@ Services write external billing events to the outbox in the transaction that cha
 Celery is for external I/O and the schedule. `charge_invoice` runs on the `io` queue and is handed to the worker with `transaction.on_commit` when an invoice is issued, so it never sees a rolled-back state. The beat cycles run on the `batch` queue and call the same services:
 
 * `publish_outbox` delivers pending billing events after commit and every five seconds when `REDIS_EVENTS_URL` is set
-* `prune_outbox` removes rows published more than seven days ago
+* `prune_outbox` removes rows published more than seven days ago only after webhook fanout is processed and linked delivery logs are gone
 * `run_dunning` retries on days 1, 3 and 7 after the first failure; a failed final retry cancels the subscription for `non_payment`
 * `run_renewals` rolls expired subscriptions into the next period
 * `run_trial_activations` activates trials that have ended
@@ -102,7 +102,7 @@ Provider webhooks use the same settlement path. The request is JSON with this sh
 
 Send `X-Webhook-Signature: t=<unix>,v1=<hex>` where the hex value is HMAC-SHA256 over `<unix>.<raw request bytes>` using `WEBHOOK_SECRET`. Timestamps more than 300 seconds in the past or future, malformed signatures, non-JSON requests, unknown providers, invalid attempt IDs and statuses are rejected. Events are deduplicated by provider and provider event ID; the first committed payload wins. A well-formed event for an unknown payment is acknowledged and retained without changing billing state. Retry deliveries with the same `provider_event_id` and a fresh signed timestamp; body-only signatures are no longer accepted.
 
-Redis is the broker, `celery_worker` consumes the `io` and `batch` queues, and `celery_beat` schedules the cycles. Inline tasks are available only when explicitly enabled in DEBUG mode; normal deployments require a broker and worker.
+Redis is the broker, `celery_worker` consumes the `io` and `batch` queues, `webhook_worker` consumes only outbound webhook work, and `celery_beat` schedules the cycles. Inline tasks are available only when explicitly enabled in DEBUG mode; normal deployments require a broker and workers.
 
 ### 5. Domain Layer (`domain/`)
 
@@ -133,6 +133,7 @@ Every authenticated request resolves an organization (API key -> `X-Organization
 * `db` - PostgreSQL
 * `redis` - Celery broker
 * `celery_worker` - background task worker
+* `webhook_worker` - isolated outbound webhook worker
 * `celery_beat` - scheduler
 
 ## API Endpoints
@@ -171,9 +172,6 @@ project through `X-Organization-Id`. Service keys remain bound to their project.
 Registration creates a user; create an organization separately to obtain its
 initial API key.
 
-See the [API v1 integration and upgrade notes](docs/api-v1.md) for filters,
-replay behavior, error examples and the breaking changes from unversioned routes.
-
 ## Installation and Launch
 
 Python 3.12, PostgreSQL 16 and Redis 7 are supported. PostgreSQL is required in every environment; there is no SQLite fallback.
@@ -196,7 +194,7 @@ The API and Swagger documentation are at `http://localhost:8000/api/docs/`. The 
 For later schema updates, stop the application processes and rerun the one-shot service before restarting them:
 
 ```bash
-docker compose stop backend celery_worker celery_beat
+docker compose stop backend celery_worker webhook_worker celery_beat
 docker compose build
 docker compose run --rm migrate
 docker compose up -d --build --wait
@@ -235,6 +233,16 @@ The old `db.sqlite3` file is not deleted or converted automatically. If it conta
 * [ ] Invoice PDF generation
 * [ ] Email notifications
 * [ ] Reporting / analytics app
+
+## Outbound webhooks
+
+Projects can configure signed HTTPS event delivery, inspect safe delivery logs, and replay terminal work through the API. Delivery uses stable event and delivery IDs, bounded retries, a dedicated Celery queue, and future-only fanout from the transactional outbox.
+
+Save the signing secret returned at endpoint creation. Verify the HMAC-SHA256 digest in `X-Webhook-Signature` over the timestamp, a dot, and the raw body. Compare in constant time, enforce a timestamp tolerance, and deduplicate on `X-Webhook-Id` before acknowledging with 2xx.
+
+Payloads contain billing IDs and billing facts. Pending snapshots are retained until resolved. Terminal deliveries and attempt logs are retained for seven days by default. Receivers manage their own retention.
+
+Apply migrations before starting the updated backend, billing worker, beat and dedicated `webhook_worker`. To roll back, export required webhook configuration and logs, stop the updated processes, then run `python manage.py migrate webhooks zero` followed by `python manage.py migrate events 0001` with the updated image. Restore the previous version after both commands succeed. Reversal drops webhook endpoints, secrets and delivery history.
 
 ## Project access and payment request isolation
 
