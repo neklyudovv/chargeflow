@@ -36,7 +36,7 @@ def prepare_notifications():
                 break
             payload = event.payload if isinstance(event.payload, dict) else {}
             if event.event_type == "invoice.failed" and payload.get("dunning_attempt") in (0, 1):
-                invoice = Invoice.objects.select_for_update().filter(
+                invoice = Invoice.objects.select_for_update(of=("self",)).filter(
                     pk=payload.get("invoice_id"),
                     organization_id=event.organization_id,
                     subscription__organization_id=event.organization_id,
@@ -58,7 +58,7 @@ def prepare_notifications():
                         invoice.save(update_fields=[marker, "updated_at"])
                         prepared += 1
             elif event.event_type == "subscription.canceled":
-                subscription = Subscription.objects.select_for_update().filter(
+                subscription = Subscription.objects.select_for_update(of=("self",)).filter(
                     pk=payload.get("subscription_id"),
                     organization_id=event.organization_id,
                     customer__organization_id=event.organization_id,
@@ -80,7 +80,7 @@ def prepare_notifications():
     window_end = now + timedelta(days=3)
     for _ in range(settings.NOTIFICATION_BATCH_SIZE - prepared):
         with transaction.atomic():
-            subscription = Subscription.objects.select_for_update(skip_locked=True).filter(
+            subscription = Subscription.objects.select_for_update(skip_locked=True, of=("self",)).filter(
                 status=SubscriptionStatus.ACTIVE,
                 current_period_end__gt=now,
                 current_period_end__lte=window_end,
