@@ -116,6 +116,7 @@ organization_id, toString(occurred_at) AS occurred_at, payload,
 customer_id AS projected_customer_id,
 subscription_id AS projected_subscription_id,
 plan_id AS projected_plan_id, invoice_id AS projected_invoice_id,
+payment_attempt_id AS projected_payment_attempt_id,
 toString(amount) AS projected_amount,
 toStringCutToZero(currency) AS projected_currency,
 toString(mrr_delta) AS projected_mrr_delta,
@@ -147,7 +148,7 @@ FORMAT JSONEachRow""",
                 occurred_at = ""
         projection_mismatch = False
         if row is not None:
-            for field in ("customer_id", "subscription_id", "plan_id", "invoice_id"):
+            for field in ("customer_id", "subscription_id", "plan_id", "invoice_id", "payment_attempt_id"):
                 result_field = f"projected_{field}" if f"projected_{field}" in row else field
                 if result_field in row:
                     try:
@@ -168,17 +169,22 @@ FORMAT JSONEachRow""",
                         projection_mismatch |= Decimal(str(row[result_field])) != Decimal(str(source))
                     except (InvalidOperation, TypeError, ValueError):
                         projection_mismatch = True
-            for field in ("currency", "movement_type", "status"):
+            string_sources = {
+                "currency": source_payload.get("currency") or "",
+                "movement_type": source_payload.get("movement_type") or "none",
+                "status": source_payload.get("status") or "",
+            }
+            for field, source in string_sources.items():
                 result_field = f"projected_{field}" if f"projected_{field}" in row else field
                 if result_field in row:
-                    projection_mismatch |= str(row[result_field]) != str(source_payload.get(field) or "")
+                    projection_mismatch |= str(row[result_field]) != str(source)
         if (
             row is None
             or row.get("event_type") != fact.event_type
             or str(row.get("schema_version", "")) != str(fact.schema_version)
             or str(row.get("organization_id", "")) != str(fact.organization_id)
             or not occurred_at
-            or int(occurred_at.timestamp() * 1000) != int(fact.occurred_at.timestamp() * 1000)
+            or occurred_at != fact.occurred_at.astimezone(timezone.utc)
             or payload != fact.payload
             or projection_mismatch
         ):
