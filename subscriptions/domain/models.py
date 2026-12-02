@@ -46,6 +46,8 @@ class Subscription(models.Model):
     )
     current_period_start = models.DateTimeField()
     current_period_end = models.DateTimeField()
+    recognized_mrr = models.DecimalField(max_digits=18, decimal_places=4, null=True, editable=False)
+    mrr_currency = models.CharField(max_length=3, null=True, editable=False)
     billing_anchor_day = models.PositiveSmallIntegerField(null=True, blank=True)
     idempotency_key = models.CharField(max_length=255, null=True, blank=True)
     canceled_at = models.DateTimeField(null=True, blank=True)

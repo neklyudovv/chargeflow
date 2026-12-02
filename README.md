@@ -53,22 +53,25 @@ The project follows a clean, layered structure with a strict separation of conce
 
 ### 1. Domain apps
 
-The billing model is split across five Django apps.
+The Django apps have the following responsibilities.
 * `accounts` holds users, organizations, customers, and API keys.
 * `plans` defines the available plans and their pricing.
 * `subscriptions` and `invoices` each drive their own state machine — one for the subscription lifecycle, one for invoice states.
 * `payments` handles payment attempts and incoming provider webhooks.
+* `events` stores the organization event log and relays it to Redis Streams.
 
 ### 2. Synchronous core
 
 State changes are direct service calls inside one `@transaction.atomic` block, each row re-read under `select_for_update()`. Creating, activating or renewing a subscription generates its invoice in the same transaction; a charge result is applied by `PaymentService.settle` (attempt -> invoice -> subscription) and a cancellation closes the open invoices.
 
-Every fact has one consumer. An in-process event bus gave the core extra hops and extra places to lose a change, not decoupling.
+Services write external billing events to the outbox in the transaction that changes the subscription, invoice or payment. The organization event log can show a committed change even while Redis is offline.
 
 ### 3. Background Jobs (Celery + Redis)
 
 Celery is for external I/O and the schedule. `charge_invoice` runs on the `io` queue and is handed to the worker with `transaction.on_commit` when an invoice is issued, so it never sees a rolled-back state. The beat cycles run on the `batch` queue and call the same services:
 
+* `publish_outbox` delivers pending billing events after commit and every five seconds when `REDIS_EVENTS_URL` is set
+* `prune_outbox` removes rows published more than seven days ago
 * `run_dunning` retries on days 1, 3 and 7 after the first failure; a failed final retry cancels the subscription for `non_payment`
 * `run_renewals` rolls expired subscriptions into the next period
 * `run_trial_activations` activates trials that have ended
@@ -154,6 +157,7 @@ The public business API is versioned under `/api/v1/`.
 | Subscriptions | `GET`, `POST /api/v1/subscriptions/`; `GET /api/v1/subscriptions/{id}/`; `POST .../{id}/activate/`, `.../{id}/renew/`, `.../{id}/cancel/` |
 | Invoices | `GET /api/v1/invoices/`, `GET /api/v1/invoices/{id}/` |
 | Payments | `GET`, `POST /api/v1/payment-attempts/`; `GET /api/v1/payment-attempts/{id}/` |
+| Billing event log | `GET /api/v1/events/` |
 | Provider events | `POST /api/v1/webhooks/payments/` |
 
 Requests and responses use JSON. Lists return `{next, previous, results}` with
