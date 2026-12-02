@@ -71,6 +71,7 @@ def test_archived_facts_survive_pruning_and_backfill_has_no_customer_effects(cus
     before = (subscription.invoices.count(), subscription.invoices.get().payment_attempts.count())
     with override_settings(REDIS_EVENTS_URL="redis://fixture"), patch("redis.Redis.from_url") as connect:
         connect.return_value.pipeline.return_value.execute.return_value = [b"1-0"] * len(originals)
+        connect.return_value.xinfo_groups.return_value = [{"name": "analytics", "lag": 0, "pending": 0}]
         for _ in range(2):
             call_command("emit_backfill", since="2000-01-01", stdout=StringIO())
         sends = connect.return_value.pipeline.return_value.xadd.call_args_list
