@@ -21,7 +21,7 @@ async function connect() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><App /></QueryClientProvider>);
   fireEvent.change(screen.getByLabelText('API key or token'), { target: { value: 'cf_fixture' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Connect', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
   await waitFor(() => expect(fetchMetric).toHaveBeenCalled());
 }
 
@@ -44,9 +44,9 @@ it('aborts CSV and suppresses a late download after disconnect', async () => {
     return new Promise<Blob>((resolve) => { finish = resolve; });
   });
   await connect();
-  fireEvent.click(screen.getByRole('button', { name: 'Export CSV', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
   await waitFor(() => expect(fetchOverviewCsv).toHaveBeenCalledOnce());
-  fireEvent.click(screen.getByRole('button', { name: 'Disconnect', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
   await act(async () => { finish(new Blob(['private report'])); });
   expect(csvSignal?.aborted).toBe(true);
   expect(URL.createObjectURL).not.toHaveBeenCalled();
