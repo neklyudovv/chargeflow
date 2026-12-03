@@ -5,6 +5,13 @@ x-app: &app
   environment:
     POSTGRES_HOST: db
     POSTGRES_PORT: 5432
+    CLICKHOUSE_ANALYST_USERNAME: ""
+    CLICKHOUSE_ANALYST_PASSWORD: ""
+    REDIS_EVENTS_URL: redis://redis_events:6379/0
+    CLICKHOUSE_URL: http://clickhouse:8123
+    CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
+    CLICKHOUSE_READ_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
+    CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
   depends_on:
     db:
       condition: service_healthy
@@ -13,6 +20,19 @@ x-app: &app
     migrate:
       condition: service_completed_successfully
   restart: unless-stopped
+
+x-analytics: &analytics
+  build:
+    context: .
+    dockerfile: analytics/Dockerfile
+  restart: unless-stopped
+
+x-analytics-query-environment: &analytics-query-environment
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
+  ANALYTICS_QUERY_MAX_EXECUTION_TIME: ${ANALYTICS_QUERY_MAX_EXECUTION_TIME:-5}
+  ANALYTICS_QUERY_MAX_ROWS_TO_READ: ${ANALYTICS_QUERY_MAX_ROWS_TO_READ:-1000000}
+  ANALYTICS_QUERY_MAX_RESULT_ROWS: ${ANALYTICS_QUERY_MAX_RESULT_ROWS:-10000}
 
 services:
   db:
@@ -24,7 +44,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT_HOST:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -34,15 +54,57 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:${REDIS_PORT_HOST:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  redis_events:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_events_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  clickhouse:
+    image: ${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.9}
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DATABASE:-analytics}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USERNAME:?set CLICKHOUSE_USERNAME in .env}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./docker/clickhouse/runtime-limits.xml:/etc/clickhouse-server/config.d/runtime-limits.xml:ro
+    mem_limit: 1g
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    ports:
+      - "127.0.0.1:${CLICKHOUSE_HTTP_PORT:-8123}:8123"
+
   migrate:
     <<: *app
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
+      REDIS_EVENTS_URL: redis://redis_events:6379/0
+      ANALYTICS_JWT_SECRET: ""
     restart: "no"
     depends_on:
       db:
@@ -53,9 +115,20 @@ services:
 
   backend:
     <<: *app
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
+      REDIS_EVENTS_URL: redis://redis_events:6379/0
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
+      CLICKHOUSE_READ_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
+      ANALYTICS_JWT_SECRET: ${ANALYTICS_JWT_SECRET:?set ANALYTICS_JWT_SECRET in .env}
     command: ["sh", "-c", "python manage.py collectstatic --noinput && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3"]
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     healthcheck:
       test: ["CMD", "python", "docker/healthcheck.py", "backend"]
       interval: 15s
@@ -65,6 +138,17 @@ services:
 
   celery_worker:
     <<: *app
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
+      REDIS_EVENTS_URL: redis://redis_events:6379/0
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
+      CLICKHOUSE_READ_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
+      ANALYTICS_JWT_SECRET: ""
     command: ["celery", "-A", "config", "worker", "-Q", "io,batch", "--hostname=worker@%h", "--loglevel=info"]
     healthcheck:
       test: ["CMD", "python", "docker/healthcheck.py", "worker"]
@@ -75,6 +159,13 @@ services:
 
   webhook_worker:
     <<: *app
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
+      REDIS_EVENTS_URL: redis://redis_events:6379/0
+      ANALYTICS_JWT_SECRET: ""
     command: ["celery", "-A", "config", "worker", "-Q", "webhooks", "--hostname=worker@%h", "--loglevel=info"]
     healthcheck:
       test: ["CMD", "python", "docker/healthcheck.py", "worker"]
@@ -85,6 +176,13 @@ services:
 
   notification_worker:
     <<: *app
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
+      REDIS_EVENTS_URL: redis://redis_events:6379/0
+      ANALYTICS_JWT_SECRET: ""
     command: ["celery", "-A", "config", "worker", "-Q", "notifications", "--hostname=worker@%h", "--loglevel=info"]
     healthcheck:
       test: ["CMD", "python", "docker/healthcheck.py", "worker"]
@@ -95,6 +193,13 @@ services:
 
   celery_beat:
     <<: *app
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      CLICKHOUSE_ANALYST_USERNAME: ""
+      CLICKHOUSE_ANALYST_PASSWORD: ""
+      REDIS_EVENTS_URL: redis://redis_events:6379/0
+      ANALYTICS_JWT_SECRET: ""
     command: ["celery", "-A", "config", "beat", "--scheduler=config.scheduler:HealthcheckedScheduler", "--schedule=/app/run/celerybeat-schedule", "--loglevel=info"]
     healthcheck:
       test: ["CMD", "python", "docker/healthcheck.py", "beat"]
@@ -103,5 +208,80 @@ services:
       retries: 3
       start_period: 30s
 
+  analytics-migrate:
+    <<: *analytics
+    environment:
+      <<: *analytics-query-environment
+      CLICKHOUSE_USERNAME: ${CLICKHOUSE_USERNAME:?set CLICKHOUSE_USERNAME in .env}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
+      CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
+      CLICKHOUSE_READ_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
+      CLICKHOUSE_ANALYST_USERNAME: ${CLICKHOUSE_ANALYST_USERNAME:?set CLICKHOUSE_ANALYST_USERNAME in .env}
+      CLICKHOUSE_ANALYST_PASSWORD: ${CLICKHOUSE_ANALYST_PASSWORD:?set CLICKHOUSE_ANALYST_PASSWORD in .env}
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    command: ["python", "-m", "analytics.app.migrate"]
+    restart: "no"
+
+  analytics-api:
+    <<: *analytics
+    environment:
+      <<: *analytics-query-environment
+      CLICKHOUSE_READ_USERNAME: ${CLICKHOUSE_READ_USERNAME:?set CLICKHOUSE_READ_USERNAME in .env}
+      CLICKHOUSE_READ_PASSWORD: ${CLICKHOUSE_READ_PASSWORD:?set CLICKHOUSE_READ_PASSWORD in .env}
+      ANALYTICS_REDIS_URL: redis://redis:6379/2
+      ANALYTICS_JWT_SECRET: ${ANALYTICS_JWT_SECRET:?set ANALYTICS_JWT_SECRET in .env}
+      ANALYTICS_THROTTLE_PER_MINUTE: ${ANALYTICS_THROTTLE_PER_MINUTE:-60}
+    depends_on:
+      analytics-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    command: ["uvicorn", "analytics.app.api:app", "--host", "0.0.0.0", "--port", "8100"]
+    ports:
+      - "127.0.0.1:${ANALYTICS_PORT:-8100}:8100"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8100/health/', timeout=5).status == 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  analytics-consumer:
+    <<: *analytics
+    environment:
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USERNAME: ${CLICKHOUSE_USERNAME:?set CLICKHOUSE_USERNAME in .env}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-analytics}
+      REDIS_EVENTS_URL: redis://redis_events:6379/0
+      ANALYTICS_CONSUMER_HEARTBEAT_PATH: ${ANALYTICS_CONSUMER_HEARTBEAT_PATH:-/tmp/analytics-consumer-heartbeat}
+    depends_on:
+      analytics-migrate:
+        condition: service_completed_successfully
+      redis_events:
+        condition: service_healthy
+    command: ["python", "-m", "analytics.app.consumer"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from os import environ; from pathlib import Path; import time; p = Path(environ['ANALYTICS_CONSUMER_HEARTBEAT_PATH']); assert p.is_file() and time.time() - p.stat().st_mtime <= 60"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    profiles: ["ci"]
+    ports:
+      - "127.0.0.1:${SMTP_FIXTURE_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   postgres_data:
+  redis_events_data:
+  clickhouse_data:

@@ -1,0 +1,7 @@
+clickhouse-connect==0.15.1
+fastapi==0.165.0
+jsonschema==4.26.0
+pydantic==2.14.4
+PyJWT==2.15.1
+redis==5.2.1
+uvicorn==0.38.0
