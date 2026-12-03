@@ -197,7 +197,7 @@ cp .env.example .env
 python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Generate a separate value for each of `DJANGO_SECRET_KEY`, `WEBHOOK_SECRET`, `POSTGRES_PASSWORD`, `ANALYTICS_JWT_SECRET`, `CLICKHOUSE_PASSWORD` and `CLICKHOUSE_READ_PASSWORD`, and fill them in `.env`. The JWT secret must be at least 32 bytes and is passed only to the backend token issuer and analytics API verifier. Analytics migration and consumer processes do not receive it, and every analytics container uses an explicit environment allowlist rather than inheriting core application secrets. Keep `CLICKHOUSE_USERNAME` and `CLICKHOUSE_READ_USERNAME` distinct; only the writer may migrate or insert, while the API and internal SQL analyst use the read account with server-side time, scan and result limits. `ANALYTICS_PORT` and `CLICKHOUSE_HTTP_PORT` select the loopback host ports for those two interfaces. Empty required secrets and known placeholders are rejected. Set `DJANGO_ALLOWED_HOSTS` for the deployment. `PAYMENT_FAILURE_RATE` controls the mock provider; it defaults to zero and Compose does not override it.
+Generate a separate value for each of `DJANGO_SECRET_KEY`, `WEBHOOK_SECRET`, `POSTGRES_PASSWORD`, `ANALYTICS_JWT_SECRET`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_READ_PASSWORD` and `CLICKHOUSE_ANALYST_PASSWORD`, and fill them in `.env`. The JWT secret must be at least 32 bytes and is passed only to the backend token issuer and analytics API verifier. Analytics migration and consumer processes do not receive it, and every analytics container uses an explicit environment allowlist rather than inheriting core application secrets. Keep `CLICKHOUSE_USERNAME`, `CLICKHOUSE_READ_USERNAME` and `CLICKHOUSE_ANALYST_USERNAME` distinct. `ANALYTICS_PORT` and `CLICKHOUSE_HTTP_PORT` select the loopback host ports for those two interfaces. Empty required secrets and known placeholders are rejected. Set `DJANGO_ALLOWED_HOSTS` for the deployment. `PAYMENT_FAILURE_RATE` controls the mock provider; it defaults to zero and Compose does not override it.
 
 Analytics request throttling and ClickHouse query ceilings use `ANALYTICS_THROTTLE_PER_MINUTE` and the three `ANALYTICS_QUERY_MAX_*` settings in `.env.example`. The consumer heartbeat path defaults to `/tmp/analytics-consumer-heartbeat`; keep that default under Compose because its health check reads the same path.
 
@@ -233,6 +233,8 @@ export CLICKHOUSE_USERNAME=""
 export CLICKHOUSE_PASSWORD=""
 export CLICKHOUSE_READ_USERNAME=""
 export CLICKHOUSE_READ_PASSWORD=""
+export CLICKHOUSE_ANALYST_USERNAME=""
+export CLICKHOUSE_ANALYST_PASSWORD=""
 export CLICKHOUSE_DATABASE=""
 export ANALYTICS_JWT_SECRET=""
 export ANALYTICS_REDIS_URL=""
@@ -309,11 +311,15 @@ The nine analytics resources are:
 
 All rates are fractions from 0 to 1. All monetary values are decimal strings, never binary floats. MRR normalizes day, week, month and year prices into a monthly amount. MRR and subscription state use facts before `from` to establish the opening state. Currency is always filtered before aggregation; no FX conversion or cross-currency sum is performed. Dates are UTC calendar dates with an inclusive `from` and exclusive `to`. ClickHouse views and SQL queries perform history aggregation; the API does not load raw event history into Python to calculate metrics.
 
-The ClickHouse `/ui` interface uses `CLICKHOUSE_READ_USERNAME` and `CLICKHOUSE_READ_PASSWORD`. This is a trusted internal analyst principal with `SELECT` across the entire analytics database; it is not project-isolated and must never be given to project users. JWT HTTP access is project-scoped, while the ClickHouse writer credentials are reserved for migrations and the consumer. Keep all three trust boundaries separate.
+The ClickHouse `/ui` Console uses `CLICKHOUSE_ANALYST_USERNAME` and `CLICKHOUSE_ANALYST_PASSWORD`. This independently credentialed principal is for trusted internal humans and has `SELECT` across the entire analytics database. It is not project-isolated and must never be given to project users or API consumers. Run `docker compose run --rm analytics-migrate` after setting or rotating these credentials; that migration is the canonical account bootstrap.
+
+The analyst profile fixes `readonly=1`, `max_execution_time=3600`, `max_bytes_to_read=268435456` and `max_result_bytes=10485760`. `max_rows_to_read` defaults to and cannot exceed 1,000,000; `max_result_rows` defaults to and cannot exceed 10,000. Console foreground and catalog compatibility settings are constrained to this principal: `add_http_cors_header=1`, `show_data_lake_catalogs_in_system_tables=1`, `database_datalake_require_metadata_access=0`, read-only-changeable `log_comment`, and `skip_unavailable_shards=1`. No optional grants are added for `system.query_log` or `system.clusters`, so those panels remain unavailable. The report API account remains separately credentialed and limited to 5 seconds, 1,000,000 rows read and 10,000 result rows.
+
+JWT HTTP access is project-scoped. The analyst SQL account spans all projects, the report API account serves only signed project queries, and the writer account is reserved for migrations and the consumer. Keep these trust boundaries separate; only the migration process receives all three ClickHouse credential pairs.
 
 ### ClickHouse 25.8 to 26.9 upgrade
 
-Before upgrading, check host and backup-target free space and record row counts, original event IDs, collected revenue and net MRR through the read account. Stop `analytics-api` and `analytics-consumer` before taking a consistent backup of ClickHouse data, metadata and access configuration. Store and verify that backup outside the `clickhouse_data` volume. PostgreSQL remains the billing source of truth, and its analytics ledger/outbox plus the Redis event stream survive analytics downtime, so the billing API and workers may remain available.
+Before upgrading, check host and backup-target free space and record per-project and currency row counts, original event IDs, collected revenue and net MRR through an internal SQL account. Stop `analytics-api` and `analytics-consumer` before taking a consistent backup of ClickHouse data, metadata and access configuration. Store and verify that backup outside the `clickhouse_data` volume. PostgreSQL remains the billing source of truth, and its analytics ledger/outbox plus the Redis event stream survive analytics downtime, so the billing API and workers may remain available.
 
 Start ClickHouse 26.9 on the existing data only after the backup is complete, run `analytics-migrate`, and compare the same event identities, counts and monetary aggregates exactly. Then start the consumer, wait for its lag and pending count to reach zero, run `reconcile_analytics`, and verify all direct report endpoints before reopening `analytics-api`.
 
@@ -376,7 +382,7 @@ docker compose run --no-deps --rm backend python manage.py migrate events 0003_n
 docker compose up -d --build --wait
 ```
 
-Operational diagnostics should use the read-only ClickHouse account. It is restricted server-side and cannot insert, alter or drop tables. Keep diagnostics project- and date-bounded, use `billing_events FINAL` when checking facts, and never copy JWTs or raw event payloads into tickets or logs.
+Operational SQL diagnostics should use the analyst account. It is restricted server-side and cannot insert, alter or drop tables, but it can read every project's analytics data. Keep diagnostics project- and date-bounded, use `billing_events FINAL` when checking facts, and never copy SQL credentials, JWTs or raw event payloads into tickets or logs.
 
 ## Outbound webhooks
 
