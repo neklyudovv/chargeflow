@@ -25,6 +25,8 @@ class Settings:
     clickhouse_database: str = "analytics"
     clickhouse_read_username: str = ""
     clickhouse_read_password: str = ""
+    clickhouse_analyst_username: str = ""
+    clickhouse_analyst_password: str = ""
     analytics_jwt_secret: str = ""
     redis_events_url: str = ""
     analytics_redis_url: str = ""
@@ -41,6 +43,8 @@ class Settings:
         object.__setattr__(self, "clickhouse_database", os.environ.get("CLICKHOUSE_DATABASE", "analytics"))
         object.__setattr__(self, "clickhouse_read_username", os.environ.get("CLICKHOUSE_READ_USERNAME", "analytics_read"))
         object.__setattr__(self, "clickhouse_read_password", os.environ.get("CLICKHOUSE_READ_PASSWORD", ""))
+        object.__setattr__(self, "clickhouse_analyst_username", os.environ.get("CLICKHOUSE_ANALYST_USERNAME", ""))
+        object.__setattr__(self, "clickhouse_analyst_password", os.environ.get("CLICKHOUSE_ANALYST_PASSWORD", ""))
         object.__setattr__(self, "analytics_jwt_secret", os.environ.get("ANALYTICS_JWT_SECRET", ""))
         object.__setattr__(self, "redis_events_url", os.environ.get("REDIS_EVENTS_URL", ""))
         object.__setattr__(self, "analytics_redis_url", os.environ.get("ANALYTICS_REDIS_URL", ""))
@@ -65,6 +69,7 @@ class Settings:
             "CLICKHOUSE_DATABASE": self.clickhouse_database,
             "CLICKHOUSE_USERNAME": self.clickhouse_username,
             "CLICKHOUSE_READ_USERNAME": self.clickhouse_read_username,
+            "CLICKHOUSE_ANALYST_USERNAME": self.clickhouse_analyst_username,
         }.items():
             if value and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
                 raise ValueError(f"{name} is invalid")
@@ -74,6 +79,11 @@ class Settings:
             and self.clickhouse_read_username == self.clickhouse_username
         ):
             raise ValueError("ClickHouse read principal must differ from writer")
+        if self.clickhouse_analyst_username and self.clickhouse_analyst_username in {
+            self.clickhouse_username,
+            self.clickhouse_read_username,
+        }:
+            raise ValueError("ClickHouse analyst principal must differ from writer and read principals")
         if self.analytics_jwt_secret and (
             len(self.analytics_jwt_secret.encode()) < 32
             or self.analytics_jwt_secret.lower().startswith(PLACEHOLDER_PREFIXES)

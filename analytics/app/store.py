@@ -65,10 +65,18 @@ class ClickHouseStore:
             raise ValueError("invalid ClickHouse database name")
         read_username = self.settings.clickhouse_read_username
         read_password = self.settings.clickhouse_read_password
+        analyst_username = self.settings.clickhouse_analyst_username
+        analyst_password = self.settings.clickhouse_analyst_password
         if read_password.lower().startswith(PLACEHOLDER_PREFIXES):
             raise ValueError("ClickHouse read credentials must be non-placeholder")
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", read_username):
             raise ValueError("invalid ClickHouse username")
+        if not analyst_username or not analyst_password:
+            raise ValueError("ClickHouse analyst credentials must be configured")
+        if analyst_password.lower().startswith(PLACEHOLDER_PREFIXES):
+            raise ValueError("ClickHouse analyst credentials must be non-placeholder")
+        if analyst_password in {self.settings.clickhouse_password, read_password}:
+            raise ValueError("ClickHouse analyst password must differ from writer and read principals")
         self.client.command(f"CREATE DATABASE IF NOT EXISTS `{database}`")
         self.client.close()
         self.client = self._connect(database)
@@ -76,17 +84,18 @@ class ClickHouseStore:
         migrations = Path(__file__).parents[1] / "clickhouse" / "migrations"
         for migration in sorted(migrations.glob("*.sql")):
             self.client.command(migration.read_text())
+        writer_role = f"analytics_writer_{database}"
+        reader_role = f"analytics_reader_{database}"
+        self.client.command(f"CREATE ROLE IF NOT EXISTS `{writer_role}`")
+        self.client.command(f"CREATE ROLE IF NOT EXISTS `{reader_role}`")
+        self.client.command(f"GRANT INSERT, SELECT ON `{database}`.* TO `{writer_role}`")
+        self.client.command(f"GRANT SELECT ON `{database}`.* TO `{reader_role}`")
         if read_password:
-            writer_role = f"analytics_writer_{database}"
-            reader_role = f"analytics_reader_{database}"
-            self.client.command(f"CREATE ROLE IF NOT EXISTS `{writer_role}`")
-            self.client.command(f"CREATE ROLE IF NOT EXISTS `{reader_role}`")
-            self.client.command(f"GRANT INSERT, SELECT ON `{database}`.* TO `{writer_role}`")
-            self.client.command(f"GRANT SELECT ON `{database}`.* TO `{reader_role}`")
             self.client.command(
                 f"CREATE USER IF NOT EXISTS `{read_username}` IDENTIFIED WITH sha256_password BY {{password:String}}",
                 parameters={"password": read_password},
             )
+            self.client.command(f"ALTER USER `{read_username}` RESET SETTINGS")
             self.client.command(
                 f"ALTER USER `{read_username}` IDENTIFIED WITH sha256_password BY {{password:String}} SETTINGS "
                 f"readonly = 1 CONST, max_execution_time = {self.settings.query_max_execution_time} MAX {self.settings.query_max_execution_time}, "
@@ -96,6 +105,26 @@ class ClickHouseStore:
                 parameters={"password": read_password},
             )
             self.client.command(f"GRANT `{reader_role}` TO `{read_username}`")
+        server_version = tuple(
+            int(part) for part in self.client.query("SELECT version()").result_rows[0][0].split(".")[:2]
+        )
+        if server_version >= (26, 9):
+            self.client.command(
+                f"CREATE USER IF NOT EXISTS `{analyst_username}` IDENTIFIED WITH sha256_password BY {{password:String}}",
+                parameters={"password": analyst_password},
+            )
+            self.client.command(f"ALTER USER `{analyst_username}` RESET SETTINGS")
+            self.client.command(
+                f"ALTER USER `{analyst_username}` IDENTIFIED WITH sha256_password BY {{password:String}} SETTINGS "
+                "readonly = 1 CONST, max_execution_time = 3600 CONST, "
+                "max_result_rows = 10000 MAX 10000, max_rows_to_read = 1000000 MAX 1000000, "
+                "max_bytes_to_read = 268435456 CONST, max_result_bytes = 10485760 CONST, "
+                "add_http_cors_header = 1 CONST, show_data_lake_catalogs_in_system_tables = 1 CONST, "
+                "database_datalake_require_metadata_access = 0 CONST, log_comment CHANGEABLE_IN_READONLY, "
+                "skip_unavailable_shards = 1 CONST",
+                parameters={"password": analyst_password},
+            )
+            self.client.command(f"GRANT `{reader_role}` TO `{analyst_username}`")
 
     def _row(self, event):
         payload = event["payload"]
