@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--base-url", default="http://127.0.0.1:8080")
+parser.add_argument("--base-url", default="http://127.0.0.1:8000")
 parser.add_argument("--env-file", required=True)
 args = parser.parse_args()
 
@@ -35,7 +35,7 @@ _, created = request("/api/v1/organizations/", {"name": "Stage 11 CI"}, human_he
 organization_id = created["organization"]["id"]
 project_headers = {**human_headers, "X-Organization-Id": str(organization_id)}
 _, analytics_key = request("/api/v1/api-keys/", {
-    "name": "Stage 11 dashboard",
+    "name": "Stage 11 analytics",
     "scope": "read",
 }, project_headers)
 api_key = analytics_key["key"]
@@ -96,8 +96,8 @@ request(f"/api/v1/subscriptions/{subscription['id']}/cancel/", {}, project_heade
 
 env_path = Path(args.env_file)
 env_path.write_text(
-    f"DASHBOARD_TEST_TOKEN={api_key}\n"
-    f"DASHBOARD_TEST_ORG={organization_id}\n"
+    f"ANALYTICS_TEST_KEY={api_key}\n"
+    f"ANALYTICS_TEST_ORG={organization_id}\n"
     f"STAGE11_FROM={time.strftime('%Y-%m-%d', time.gmtime(time.time() - 86400))}\n"
     f"STAGE11_TO={time.strftime('%Y-%m-%d', time.gmtime(time.time() + 86400))}\n"
 )
