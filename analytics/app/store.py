@@ -128,6 +128,16 @@ class ClickHouseStore:
         provider_response = payload.get("provider_response", {})
         if not isinstance(provider_response, dict):
             raise ValueError("provider response must be an object")
+        decline_reason = provider_response.get("status", "")
+        string_values = [
+            payload.get("currency", ""), payload.get("movement_type", "none"),
+            payload.get("status", ""), decline_reason,
+        ]
+        if any(not isinstance(value, str) for value in string_values):
+            raise ValueError("event text field must be a string")
+        is_recovery = payload.get("is_recovery", False)
+        if not isinstance(is_recovery, bool):
+            raise ValueError("recovery flag must be a boolean")
         canceled_reason = payload.get("canceled_reason")
         if canceled_reason is not None and not isinstance(canceled_reason, str):
             raise ValueError("cancellation reason must be a string or null")
@@ -136,8 +146,8 @@ class ClickHouseStore:
             int(payload.get("customer_id", 0)), int(payload.get("subscription_id", 0)), int(payload.get("plan_id", 0)),
             int(payload.get("invoice_id", 0)), int(payload.get("payment_attempt_id", 0)), values[0], payload.get("currency", ""),
             values[1], payload.get("movement_type", "none"), payload.get("status", ""),
-            json.dumps(payload, separators=(",", ":"), sort_keys=True), int(payload.get("is_recovery", False)),
-            provider_response.get("status", ""), attempts, canceled_reason or "",
+            json.dumps(payload, separators=(",", ":"), sort_keys=True), int(is_recovery),
+            decline_reason, attempts, canceled_reason or "",
         ]
 
     def validate_event(self, event):
