@@ -34,7 +34,7 @@ def test_sql_console_client_settings_preserve_api_limits_and_select_only(console
                           headers={"Authorization": f"Basic {authorization}"})
         with urlopen(request, timeout=15) as response:
             return json.load(response)["data"]
-    assert query("SELECT count() AS n FROM billing_events FINAL FORMAT JSON")[0]["n"] == str(len(rows))
+    assert int(query("SELECT count() AS n FROM billing_events FINAL FORMAT JSON")[0]["n"]) == len(rows)
     assert query("SELECT name FROM system.tables WHERE database = currentDatabase() FORMAT JSON")
     for statement in (
         "CREATE TABLE forbidden (n UInt8) ENGINE=Memory",
