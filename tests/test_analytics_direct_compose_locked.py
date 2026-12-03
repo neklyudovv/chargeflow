@@ -13,11 +13,12 @@ def direct_compose(request, tmp_path):
     env = {**os.environ}
     for name in (
         "DJANGO_SECRET_KEY", "WEBHOOK_SECRET", "POSTGRES_PASSWORD",
-        "ANALYTICS_JWT_SECRET", "CLICKHOUSE_PASSWORD", "CLICKHOUSE_READ_PASSWORD",
+        "ANALYTICS_JWT_SECRET", "CLICKHOUSE_PASSWORD", "CLICKHOUSE_READ_PASSWORD", "CLICKHOUSE_ANALYST_PASSWORD",
     ):
         env[name] = "synthetic-compose-contract-secret-32-bytes"
     env.update(POSTGRES_USER="chargeflow", POSTGRES_DB="chargeflow",
-               CLICKHOUSE_USERNAME="analytics_writer", CLICKHOUSE_READ_USERNAME="analytics_read")
+               CLICKHOUSE_USERNAME="analytics_writer", CLICKHOUSE_READ_USERNAME="analytics_read",
+               CLICKHOUSE_ANALYST_USERNAME="analytics_analyst")
     (tmp_path / ".env").touch()
     env.pop("CLICKHOUSE_HTTP_PORT", None)
     env.pop("ANALYTICS_PORT", None)
