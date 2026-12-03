@@ -6,8 +6,9 @@ import subprocess
 import pytest
 
 
-@pytest.mark.parametrize("port", [None, "58100"])
-def test_analytics_api_is_direct_and_loopback_only(port):
+@pytest.fixture(params=[None, "58100"])
+def direct_compose(request, tmp_path):
+    port = request.param
     root = Path(__file__).resolve().parents[1]
     env = {**os.environ}
     for name in (
@@ -15,16 +16,36 @@ def test_analytics_api_is_direct_and_loopback_only(port):
         "ANALYTICS_JWT_SECRET", "CLICKHOUSE_PASSWORD", "CLICKHOUSE_READ_PASSWORD",
     ):
         env[name] = "synthetic-compose-contract-secret-32-bytes"
+    env.update(POSTGRES_USER="chargeflow", POSTGRES_DB="chargeflow",
+               CLICKHOUSE_USERNAME="analytics_writer", CLICKHOUSE_READ_USERNAME="analytics_read")
+    (tmp_path / ".env").touch()
+    env.pop("CLICKHOUSE_HTTP_PORT", None)
     env.pop("ANALYTICS_PORT", None)
     if port is not None:
         env["ANALYTICS_PORT"] = port
+        env["CLICKHOUSE_HTTP_PORT"] = "58101"
     result = subprocess.run(
-        ["docker", "compose", "--env-file", ".env.example", "config", "--no-env-resolution", "--format", "json"],
+        ["docker", "compose", "--project-directory", str(tmp_path), "--env-file", str(root / ".env.example"),
+         "-f", str(root / "docker-compose.yml"), "config", "--no-env-resolution", "--format", "json"],
         cwd=root, env=env, text=True, capture_output=True, check=True,
     )
     services = json.loads(result.stdout)["services"]
+    return services, port
+
+
+def test_analytics_api_is_direct_and_loopback_only(direct_compose):
+    services, port = direct_compose
     assert "dashboard" not in services
     bindings = services["analytics-api"].get("ports", [])
     assert [(item["host_ip"], str(item["published"]), item["target"]) for item in bindings] == [
         ("127.0.0.1", port or "8100", 8100),
+    ]
+
+
+def test_clickhouse_ui_is_loopback_http_on_26_9(direct_compose):
+    services, port = direct_compose
+    assert services["clickhouse"]["image"] == "clickhouse/clickhouse-server:26.9"
+    bindings = services["clickhouse"].get("ports", [])
+    assert [(item["host_ip"], str(item["published"]), item["target"]) for item in bindings] == [
+        ("127.0.0.1", "58101" if port else "8123", 8123),
     ]
