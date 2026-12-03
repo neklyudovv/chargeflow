@@ -95,7 +95,6 @@ class ClickHouseStore:
                 f"CREATE USER IF NOT EXISTS `{read_username}` IDENTIFIED WITH sha256_password BY {{password:String}}",
                 parameters={"password": read_password},
             )
-            self.client.command(f"ALTER USER `{read_username}` RESET SETTINGS")
             self.client.command(
                 f"ALTER USER `{read_username}` IDENTIFIED WITH sha256_password BY {{password:String}} SETTINGS "
                 f"readonly = 1 CONST, max_execution_time = {self.settings.query_max_execution_time} MAX {self.settings.query_max_execution_time}, "
@@ -113,7 +112,6 @@ class ClickHouseStore:
                 f"CREATE USER IF NOT EXISTS `{analyst_username}` IDENTIFIED WITH sha256_password BY {{password:String}}",
                 parameters={"password": analyst_password},
             )
-            self.client.command(f"ALTER USER `{analyst_username}` RESET SETTINGS")
             self.client.command(
                 f"ALTER USER `{analyst_username}` IDENTIFIED WITH sha256_password BY {{password:String}} SETTINGS "
                 "readonly = 1 CONST, max_execution_time = 3600 CONST, "
