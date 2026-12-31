@@ -76,6 +76,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework.authtoken',
     'drf_spectacular',
+    'drf_spectacular_sidecar',
     'corsheaders',
     'accounts',
     'plans',
@@ -89,6 +90,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -234,6 +236,8 @@ else:
     }
 
 SPECTACULAR_SETTINGS = {
+    "SWAGGER_UI_DIST": "SIDECAR",
+    "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
     "TITLE": "Chargeflow API",
     "DESCRIPTION": "",
     "VERSION": "1.0.0",
@@ -276,7 +280,7 @@ SPECTACULAR_SETTINGS = {
         {"name": 'Outbound webhooks'},
         {"name": 'Provider webhooks'},
     ],
-    "SWAGGER_UI_SETTINGS": {"deepLinking": True, "displayRequestDuration": True, "docExpansion": "list", "filter": True, "persistAuthorization": False},
+    "SWAGGER_UI_SETTINGS": {"validatorUrl": None, "deepLinking": True, "displayRequestDuration": True, "docExpansion": "list", "filter": True, "persistAuthorization": False},
 }
 
 
@@ -487,3 +491,6 @@ if PAYMENT_PROVIDER == "robokassa" or any(shop_values):
         raise ImproperlyConfigured("Robokassa merchant login and two distinct passwords are required")
     if not ROBOKASSA_TEST_MODE and ROBOKASSA_PROJECT_ID is None:
         raise ImproperlyConfigured("ROBOKASSA_PROJECT_ID is required for live payments")
+
+PAYMENT_CONNECTION_KEY = os.environ.get("PAYMENT_CONNECTION_KEY", "")
+PAYMENT_ALLOW_LEGACY_SANDBOX = boolean("PAYMENT_ALLOW_LEGACY_SANDBOX", "False")

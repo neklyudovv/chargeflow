@@ -7,3 +7,6 @@ psycopg[binary]==3.2.9
 gunicorn==25.3.0
 celery[redis]==5.5.3
 PyJWT==2.15.1
+cryptography==51.0.1
+drf-spectacular-sidecar==2026.10.1
+whitenoise==6.12.0

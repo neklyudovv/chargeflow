@@ -10,6 +10,7 @@ from events.billing import monthly_revenue, subscription_event
 from invoices.application.services import InvoiceService
 from invoices.domain.models import InvoiceStatus
 from plans.models import Plan, PlanStatus
+from payments.connections import CONNECTORS
 from subscriptions.application.entitlements import entitlement_change
 from subscriptions.domain.models import (
     CancellationReason,
@@ -29,15 +30,6 @@ class SubscriptionError(ValueError):
     def __init__(self, message, code="invalid_request"):
         self.code = code
         super().__init__(message)
-
-
-def _validate_robokassa(merchant, test_mode, organization_id):
-    from payments.infrastructure.robokassa import RobokassaError, validate_config
-
-    try:
-        validate_config(merchant, test_mode, organization_id)
-    except RobokassaError:
-        raise SubscriptionError("Payment provider is unavailable for this project.") from None
 
 
 class SubscriptionService:
@@ -85,11 +77,30 @@ class SubscriptionService:
         if plan.status != PlanStatus.ACTIVE:
             raise SubscriptionError(f"Cannot subscribe to a plan with status '{plan.status}'", code="plan_not_active")
 
-        provider = settings.PAYMENT_PROVIDER
-        if provider == "robokassa":
-            _validate_robokassa(settings.ROBOKASSA_MERCHANT_LOGIN, settings.ROBOKASSA_TEST_MODE, organization_id)
-            if plan.currency != "RUB" or plan.price <= 0:
-                raise SubscriptionError("Robokassa requires a positive RUB plan price.")
+        from payments.connections import CONNECTORS, ConnectionUnavailable, PaymentConnection
+        selected = PaymentConnection.objects.filter(organization_id=organization_id, active=True).first()
+        provider = selected.provider if selected else settings.PAYMENT_PROVIDER
+        if not selected and not settings.DEBUG and not settings.PAYMENT_ALLOW_LEGACY_SANDBOX:
+            raise SubscriptionError("Configure a payment connection for this project.")
+        if provider not in CONNECTORS:
+            raise SubscriptionError("Payment provider is unavailable for this project.")
+        if selected:
+            try:
+                selected.credentials()
+            except ConnectionUnavailable:
+                raise SubscriptionError("Payment provider is unavailable for this project.") from None
+        merchant = selected.merchant_login if selected else settings.ROBOKASSA_MERCHANT_LOGIN
+        test_mode = selected.test_mode if selected else settings.ROBOKASSA_TEST_MODE
+        if CONNECTORS[provider]["requires_confirmation"]:
+            if not selected:
+                try:
+                    CONNECTORS[provider]["validate_legacy"](merchant, test_mode, organization_id)
+                except ValueError:
+                    raise SubscriptionError("Payment provider is unavailable for this project.") from None
+        try:
+            CONNECTORS[provider]["validate_plan"](plan)
+        except ValueError as exc:
+            raise SubscriptionError(str(exc)) from None
         with entitlement_change(customer.pk, organization_id) as now:
             has_trial = plan.trial_period_days > 0
 
@@ -97,15 +108,16 @@ class SubscriptionService:
                 customer=customer,
                 plan=plan,
                 status=(SubscriptionStatus.TRIAL if has_trial else (
-                    SubscriptionStatus.PAYMENT_PENDING if provider == "robokassa" else SubscriptionStatus.ACTIVE
+                    SubscriptionStatus.PAYMENT_PENDING if CONNECTORS[provider]["requires_confirmation"] else SubscriptionStatus.ACTIVE
                 )),
+                payment_connection=selected,
                 payment_provider=provider,
-                payment_merchant=settings.ROBOKASSA_MERCHANT_LOGIN if provider == "robokassa" else "",
-                payment_test_mode=settings.ROBOKASSA_TEST_MODE,
-                pending_mrr=monthly_revenue(plan) if provider == "robokassa" and not has_trial else None,
-                pending_interval=plan.interval if provider == "robokassa" and not has_trial else "",
+                payment_merchant=merchant if CONNECTORS[provider]["requires_confirmation"] else "",
+                payment_test_mode=test_mode,
+                pending_mrr=monthly_revenue(plan) if CONNECTORS[provider]["requires_confirmation"] and not has_trial else None,
+                pending_interval=plan.interval if CONNECTORS[provider]["requires_confirmation"] and not has_trial else "",
                 idempotency_key=idempotency_key,
-                recognized_mrr=None if has_trial or provider == "robokassa" else monthly_revenue(plan),
+                recognized_mrr=None if has_trial or CONNECTORS[provider]["requires_confirmation"] else monthly_revenue(plan),
                 mrr_currency=None if has_trial else plan.currency,
                 billing_anchor_day=now.day,
                 current_period_start=now,
@@ -116,7 +128,7 @@ class SubscriptionService:
                 ),
             )
 
-            subscription_event(subscription, "subscription.created", "none" if has_trial or provider == "robokassa" else "new")
+            subscription_event(subscription, "subscription.created", "none" if has_trial or CONNECTORS[provider]["requires_confirmation"] else "new")
         InvoiceService.generate_for_subscription(subscription)
         return subscription
 
@@ -142,12 +154,17 @@ class SubscriptionService:
         if not SubscriptionService.is_trial_to_activate(subscription):
             raise SubscriptionError(f"Cannot activate subscription with status '{subscription.status}'", code="invalid_transition")
 
-        if subscription.payment_provider == "robokassa":
-            _validate_robokassa(subscription.payment_merchant, subscription.payment_test_mode, subscription.organization_id)
-            if subscription.plan.currency != "RUB" or subscription.plan.price <= 0:
-                raise SubscriptionError("Robokassa requires a positive RUB plan price.")
+        if CONNECTORS[subscription.payment_provider]["requires_confirmation"]:
+            try:
+                CONNECTORS[subscription.payment_provider]["validate_existing"](subscription)
+            except ValueError:
+                raise SubscriptionError("Payment provider is unavailable for this project.") from None
+            try:
+                CONNECTORS[subscription.payment_provider]["validate_plan"](subscription.plan)
+            except ValueError as exc:
+                raise SubscriptionError(str(exc)) from None
         with entitlement_change(subscription.customer_id, subscription.organization_id) as now:
-            target = SubscriptionStatus.PAYMENT_PENDING if subscription.payment_provider == "robokassa" else SubscriptionStatus.ACTIVE
+            target = SubscriptionStatus.PAYMENT_PENDING if CONNECTORS[subscription.payment_provider]["requires_confirmation"] else SubscriptionStatus.ACTIVE
             subscription.transition_to(target)
             start = min(now, subscription.current_period_end)
             subscription.current_period_start = start
@@ -181,7 +198,7 @@ class SubscriptionService:
 
     @staticmethod
     def _align_first_payment(subscription: Subscription, invoice) -> None:
-        if subscription.payment_provider != "robokassa" or subscription.recognized_mrr is not None:
+        if not CONNECTORS[subscription.payment_provider]["requires_confirmation"] or subscription.recognized_mrr is not None:
             return
         if not subscription.pending_interval or subscription.pending_mrr is None:
             raise SubscriptionError("Initial payment has no billing snapshot.")
@@ -211,18 +228,18 @@ class SubscriptionService:
     def reactivate(subscription: Subscription) -> None:
         # only OVERDUE -> ACTIVE, and only once no failed invoices are left
         subscription = Subscription.objects.select_for_update().get(pk=subscription.pk)
-        first_payment = subscription.payment_provider == "robokassa" and subscription.recognized_mrr is None
+        first_payment = CONNECTORS[subscription.payment_provider]["requires_confirmation"] and subscription.recognized_mrr is None
         if subscription.status != SubscriptionStatus.OVERDUE and not (
             first_payment and subscription.status == SubscriptionStatus.PAYMENT_PENDING
         ):
             return
         if first_payment and not subscription.invoices.filter(
-            status=InvoiceStatus.PAID, payment_attempts__provider="robokassa",
+            status=InvoiceStatus.PAID, payment_attempts__provider=subscription.payment_provider,
             payment_attempts__status="success",
         ).exists():
             return
         blocked_statuses = [InvoiceStatus.FAILED, InvoiceStatus.OVERDUE]
-        if subscription.payment_provider == "robokassa":
+        if CONNECTORS[subscription.payment_provider]["requires_confirmation"]:
             blocked_statuses += [InvoiceStatus.DRAFT, InvoiceStatus.ISSUED]
         if subscription.invoices.filter(status__in=blocked_statuses).exists():
             return
@@ -268,12 +285,17 @@ class SubscriptionService:
             raise SubscriptionError(f"Cannot renew subscription with status '{subscription.status}'", code="invalid_transition")
         if not SubscriptionService.is_due_for_renewal(subscription):
             raise SubscriptionError("Cannot renew a subscription before its period has ended", code="renewal_not_due")
-        if subscription.payment_provider == "robokassa":
-            _validate_robokassa(subscription.payment_merchant, subscription.payment_test_mode, subscription.organization_id)
+        if CONNECTORS[subscription.payment_provider]["requires_confirmation"]:
+            try:
+                CONNECTORS[subscription.payment_provider]["validate_existing"](subscription)
+            except ValueError:
+                raise SubscriptionError("Payment provider is unavailable for this project.") from None
             if subscription.invoices.exclude(status=InvoiceStatus.PAID).exists():
                 raise SubscriptionError("Cannot renew while an invoice remains unpaid.")
-            if subscription.plan.currency != "RUB" or subscription.plan.price <= 0:
-                raise SubscriptionError("Robokassa requires a positive RUB plan price.")
+            try:
+                CONNECTORS[subscription.payment_provider]["validate_plan"](subscription.plan)
+            except ValueError as exc:
+                raise SubscriptionError(str(exc)) from None
 
         with entitlement_change(subscription.customer_id, subscription.organization_id):
             anchor_day = subscription.billing_anchor_day or subscription.current_period_start.day

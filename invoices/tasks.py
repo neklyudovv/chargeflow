@@ -1,3 +1,4 @@
+from payments.connections import CONNECTORS
 from datetime import timedelta
 from logging import getLogger
 
@@ -48,7 +49,7 @@ def reconcile_stuck():
             needs_reconciliation=False,
             attempted_at__lte=timezone.now() - STUCK_CHARGE_AFTER,
         ).exclude(
-            provider="robokassa",
+            provider__in=[name for name, spec in CONNECTORS.items() if spec["requires_confirmation"]],
             dispatch_started_at__isnull=True,
             invoice__subscription__recognized_mrr__isnull=True,
         ).values_list("pk", flat=True)

@@ -54,7 +54,7 @@ def validate_config(merchant, test_mode, organization_id):
         and settings.ROBOKASSA_PASSWORD_2
         and merchant == settings.ROBOKASSA_MERCHANT_LOGIN
         and test_mode == settings.ROBOKASSA_TEST_MODE
-        and (settings.ROBOKASSA_PROJECT_ID is None or organization_id == settings.ROBOKASSA_PROJECT_ID)
+        and (organization_id == settings.ROBOKASSA_PROJECT_ID or (settings.DEBUG and settings.ROBOKASSA_PROJECT_ID is None) or (settings.PAYMENT_ALLOW_LEGACY_SANDBOX and test_mode and settings.ROBOKASSA_PROJECT_ID is None))
         and (test_mode or settings.ROBOKASSA_PROJECT_ID is not None)
     ):
         raise RobokassaError("Robokassa configuration does not match the payment.")
@@ -65,7 +65,6 @@ def digest(*parts):
 
 
 def request_fields(request: ChargeRequest):
-    validate_config(request.merchant, request.test_mode, request.organization_id)
     if (
         request.currency != "RUB" or request.amount <= 0
         or request.payment_id is None or not 1 <= request.payment_id <= 9223372036854775807
@@ -79,7 +78,7 @@ def request_fields(request: ChargeRequest):
         BINDING: request.idempotency_key,
     }
     fields["SignatureValue"] = digest(
-        request.merchant, fields["OutSum"], fields["InvId"], settings.ROBOKASSA_PASSWORD_1,
+        request.merchant, fields["OutSum"], fields["InvId"], getattr(request, "password_1", "") or settings.ROBOKASSA_PASSWORD_1,
         f"{BINDING}={fields[BINDING]}",
     )
     if request.test_mode:
@@ -114,10 +113,13 @@ def parse_result(data):
         or not re.fullmatch(r"[a-f0-9]{32}", binding)
     ):
         raise RobokassaError("Invalid payment result.")
-    expected = digest(amount, raw_id, settings.ROBOKASSA_PASSWORD_2, f"{BINDING}={binding}")
-    if not hmac.compare_digest(signature.lower(), expected):
-        raise RobokassaError("Invalid payment result.")
     return int(raw_id), Decimal(amount), binding
+
+
+def verify_result(data, password):
+    expected = digest(data["OutSum"], data["InvId"], password, f"{BINDING}={data[BINDING]}")
+    if not hmac.compare_digest(data["SignatureValue"].lower(), expected):
+        raise RobokassaError("Invalid payment result.")
 
 
 class RobokassaGateway:
@@ -135,13 +137,12 @@ class RobokassaGateway:
         return None
 
     def status(self, request: ChargeRequest) -> ChargeResult | None:
-        validate_config(request.merchant, request.test_mode, request.organization_id)
         if request.test_mode:
             return None
         fields = {
             "MerchantLogin": request.merchant,
             "InvoiceID": str(request.payment_id),
-            "Signature": digest(request.merchant, str(request.payment_id), settings.ROBOKASSA_PASSWORD_2),
+            "Signature": digest(request.merchant, str(request.payment_id), getattr(request, "password_2", "") or settings.ROBOKASSA_PASSWORD_2),
         }
         try:
             body = post_form(STATE_PATH, fields)

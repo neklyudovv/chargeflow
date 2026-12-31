@@ -48,6 +48,7 @@ class Subscription(models.Model):
     )
     current_period_start = models.DateTimeField()
     current_period_end = models.DateTimeField()
+    payment_connection = models.ForeignKey("payments.PaymentConnection", null=True, on_delete=models.PROTECT, editable=False)
     payment_provider = models.CharField(max_length=50, default="mock", editable=False)
     payment_merchant = models.CharField(max_length=255, blank=True, default="", editable=False)
     payment_test_mode = models.BooleanField(default=True, editable=False)
@@ -90,12 +91,13 @@ class Subscription(models.Model):
             raise ValidationError("Organization must match the parent record.")
         if self.pk:
             original = Subscription.objects.filter(pk=self.pk).values(
-                "organization_id", "payment_provider", "payment_merchant", "payment_test_mode",
+                "organization_id", "payment_provider", "payment_merchant", "payment_test_mode", "payment_connection_id",
             ).first()
             if original and original["organization_id"] != organization_id:
                 raise ValidationError("Cannot move a billing record to another organization.")
             if original and (
-                original["payment_provider"] != self.payment_provider
+                original["payment_connection_id"] != self.payment_connection_id
+                or original["payment_provider"] != self.payment_provider
                 or original["payment_merchant"] != self.payment_merchant
                 or original["payment_test_mode"] != self.payment_test_mode
             ):
@@ -130,10 +132,12 @@ class Subscription(models.Model):
         return f"{self.customer} - {self.plan} ({self.status})"
 
     def transition_to(self, new_status: str) -> None:
+        from payments.connections import CONNECTORS
+
         allowed = SUBSCRIPTION_TRANSITIONS.get(self.status, set())
         if (
             new_status not in allowed
-            or (SubscriptionStatus.PAYMENT_PENDING in (self.status, new_status) and self.payment_provider != "robokassa")
+            or (SubscriptionStatus.PAYMENT_PENDING in (self.status, new_status) and not CONNECTORS[self.payment_provider]["requires_confirmation"])
         ):
             raise InvalidStatusTransition(
                 f"Cannot transition from '{self.status}' to '{new_status}'"

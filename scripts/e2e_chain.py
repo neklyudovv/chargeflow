@@ -15,6 +15,7 @@ django.setup()
 
 from accounts.models import Customer, Organization, User  # noqa: E402
 from invoices.domain.models import Invoice, InvoiceStatus  # noqa: E402
+from payments.connections import replace_connection  # noqa: E402
 from payments.domain.models import PaymentStatus  # noqa: E402
 from plans.models import Plan  # noqa: E402
 from subscriptions.application.services import SubscriptionService  # noqa: E402
@@ -30,6 +31,7 @@ user = User(email="e2e@fixtures.invalid")
 user.set_password("e2e-password-123!")
 user.save()
 organization = Organization.objects.create(owner=user, name="E2E")
+replace_connection(organization, {"provider": "mock", "test_mode": True})
 plan = Plan.objects.create(organization=organization, name="E2E", price="10", currency="USD")
 customer = Customer.objects.create(organization=organization, email="e2e@fixtures.invalid", name="E2E")
 

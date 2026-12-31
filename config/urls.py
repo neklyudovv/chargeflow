@@ -7,7 +7,7 @@ from accounts.api.views import AcceptInvitationView, AnalyticsTokenView, ApiKeyV
 from config.health import HealthView
 from events.api.views import EventViewSet
 from invoices.api.views import InvoiceViewSet
-from payments.api.views import PaymentAttemptViewSet, RobokassaResultView, WebhookView
+from payments.api.views import PaymentAttemptViewSet, RobokassaResultView, WebhookView, PaymentConnectorView, PaymentConnectionView
 from plans.api.views import PlanViewSet
 from subscriptions.api.views import SubscriptionViewSet
 from webhooks.api.views import WebhookDeliveryViewSet, WebhookEndpointViewSet
@@ -35,6 +35,8 @@ urlpatterns = [
     path("api/v1/auth/register/", RegisterView.as_view(), name="register"),
     path("api/v1/auth/login/", LoginView.as_view(), name="login"),
     path("api/v1/analytics/token/", AnalyticsTokenView.as_view(), name="analytics-token"),
+    path("api/v1/payment-connectors/", PaymentConnectorView.as_view()),
+    path("api/v1/payment-connection/", PaymentConnectionView.as_view()),
     path("api/v1/me/", MeView.as_view(), name="me"),
     path("api/v1/invitations/accept/", AcceptInvitationView.as_view(), name="invitations-accept"),
     path("api/v1/webhooks/payments/", WebhookView.as_view(), name="payments-webhook"),

@@ -31,6 +31,7 @@ def _isolate_from_env():
         REDIS_EVENTS_URL="",
         PAYMENT_FAILURE_RATE=0.0,
         PAYMENT_PROVIDER="mock",
+        PAYMENT_ALLOW_LEGACY_SANDBOX=True,
         ROBOKASSA_MERCHANT_LOGIN="",
         ROBOKASSA_PASSWORD_1="",
         ROBOKASSA_PASSWORD_2="",

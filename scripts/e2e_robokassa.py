@@ -18,6 +18,7 @@ os.environ.update(
     ROBOKASSA_PASSWORD_2="synthetic-result-secret",
     ROBOKASSA_TEST_MODE="True",
     ROBOKASSA_PROJECT_ID="",
+    PAYMENT_CONNECTION_KEY="MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
 )
 django.setup()
 
@@ -34,6 +35,7 @@ from config.celery import app
 from events.models import OutboxMessage
 from invoices.domain.models import InvoiceStatus
 from payments.domain.models import PaymentStatus
+from payments.connections import PaymentConnection
 from payments.tasks import charge_invoice
 from plans.models import Plan
 from subscriptions.application.entitlements import customer_entitlement
@@ -59,6 +61,9 @@ def run():
     app.conf.update(CELERY_TASK_ROUTES={charge_invoice.name: {"queue": queue}})
     owner, _ = User.objects.get_or_create(email="robokassa-worker@fixtures.invalid")
     project = Organization.objects.create(owner=owner, name="Robokassa worker fixture")
+    revision = PaymentConnection(organization=project, provider="robokassa", merchant_login="ci-shop", test_mode=True)
+    revision.seal({"password_1": settings.ROBOKASSA_PASSWORD_1, "password_2": settings.ROBOKASSA_PASSWORD_2})
+    revision.save()
     plan = Plan.objects.create(organization=project, name="Monthly", price="19.99", currency="RUB")
     customer = Customer.objects.create(organization=project, name="Customer", email="robokassa@fixtures.invalid")
     _, key = ApiKey.create_for_organization(project)
