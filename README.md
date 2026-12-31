@@ -45,6 +45,6 @@ Copy `.env.example` to `.env` and fill in the required secrets with a separate `
 docker compose up --build --wait
 ```
 
-To collect recurring RUB payments, follow the [Robokassa setup and checkout guide](docs/robokassa.md). Owners can select the test-only mock connector or configure a shop for each project; production projects must select a connection before creating subscriptions.
+Before creating subscriptions in production, the project owner selects a payment connection. Choose mock for sandbox billing or follow the [Robokassa setup and checkout guide](docs/robokassa.md) for recurring RUB payments.
 
 Explore the billing API in [Swagger UI](http://localhost:8000/api/docs/) or browse the [OpenAPI schema](openapi.yaml).
