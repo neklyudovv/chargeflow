@@ -10,6 +10,8 @@ from invoices.domain.models import PAYABLE_INVOICE_STATUSES, Invoice, InvoiceSta
 from payments.application.gateway import ChargeRequest
 from payments.domain.models import PaymentAttempt, PaymentStatus, WebhookEvent
 from payments.infrastructure.mock_gateway import MockPaymentGateway
+from payments.application import robokassa
+from payments.infrastructure.robokassa import RobokassaGateway
 from subscriptions.application.services import SubscriptionService
 from subscriptions.domain.models import Subscription, SubscriptionStatus
 
@@ -24,7 +26,7 @@ class IdempotencyConflict(Exception):
     code = "idempotency_conflict"
 
 
-_GATEWAYS = {"mock": MockPaymentGateway()}
+_GATEWAYS = {"mock": MockPaymentGateway(), "robokassa": RobokassaGateway()}
 
 
 def get_payment_gateway(provider: str):
@@ -122,7 +124,7 @@ class PaymentService:
             invoice=invoice,
             amount=invoice.total,
             currency=invoice.currency,
-            provider="mock",
+            provider=subscription.payment_provider,
             provider_idempotency_key=uuid.uuid4().hex,
             provider_customer_id=customer.provider_customer_id,
             provider_payment_method_id=customer.provider_payment_method_id,
@@ -134,10 +136,20 @@ class PaymentService:
         return payment, True
 
     @staticmethod
-    def _charge(payment_id: int) -> PaymentAttempt:
+    def _charge(payment_id: int, *, recover=False) -> PaymentAttempt:
         payment = PaymentAttempt.objects.get(pk=payment_id)
         if payment.status != PaymentStatus.PENDING or payment.needs_reconciliation:
             return payment
+        if payment.provider == "robokassa":
+            operation, request = robokassa.prepare(payment.pk, recover=recover)
+            gateway = get_payment_gateway(payment.provider)
+            if operation is None:
+                return PaymentAttempt.objects.get(pk=payment_id)
+            result = gateway.charge(request) if operation == "charge" else gateway.status(request)
+            if result is not None:
+                PaymentService.settle(payment, result.success, result.provider_response,
+                                      provider_charge_id=result.provider_charge_id)
+            return PaymentAttempt.objects.get(pk=payment_id)
         request = ChargeRequest(
             payment.amount,
             payment.currency,
@@ -257,6 +269,7 @@ class PaymentService:
             )
             recovered = invoice.first_failed_at is not None or invoice.status in (InvoiceStatus.FAILED, InvoiceStatus.OVERDUE)
             payment_event(payment, subscription, "payment.succeeded", is_recovery=recovered)
+            SubscriptionService.align_first_payment(subscription, invoice)
             InvoiceService.mark_paid(invoice)
             SubscriptionService.reactivate(subscription)
             return
@@ -294,7 +307,7 @@ class PaymentService:
         ).first()
         if payment is None:
             return None
-        return PaymentService._charge(payment.pk)
+        return PaymentService._charge(payment.pk, recover=True)
 
     @staticmethod
     @transaction.atomic
@@ -350,7 +363,7 @@ class PaymentService:
             return
 
         try:
-            payment = PaymentAttempt.objects.get(pk=payment_id)
+            payment = PaymentAttempt.objects.get(pk=payment_id, provider=provider)
         except (PaymentAttempt.DoesNotExist, ValueError, TypeError):
             webhook.processed = True
             webhook.save(update_fields=["processed"])

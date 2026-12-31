@@ -1,6 +1,10 @@
 from django.conf import settings
-from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiTypes, extend_schema, extend_schema_view
-from rest_framework import mixins, viewsets
+from django.http import HttpResponse
+from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiTypes, extend_schema, extend_schema_view, inline_serializer
+from rest_framework import mixins, serializers, viewsets
+from rest_framework.decorators import action
+from rest_framework.parsers import FormParser
+from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -12,6 +16,8 @@ from payments.api.serializers import CreatePaymentAttemptRequest, PaymentAttempt
 from payments.application.services import IdempotencyConflict, InvoiceNotPayable, PaymentService
 from payments.domain.models import PaymentAttempt
 from payments.infrastructure.signature import WebhookSignatureError, verify_webhook_signature
+from payments.application.robokassa import checkout_url, receive_result
+from payments.infrastructure.robokassa import RobokassaError
 
 
 @extend_schema(tags=["Payments"])
@@ -49,6 +55,66 @@ class PaymentAttemptViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mi
         except InvoiceNotPayable as exc:
             raise APIError(exc.code, str(exc))
         return Response(PaymentAttemptResponse(payment).data, status=201)
+
+
+    @extend_schema(
+        operation_id="createRobokassaCheckout", summary="Get a Robokassa checkout URL",
+        request=None, responses={200: inline_serializer("RobokassaCheckoutResponse", fields={
+            "url": serializers.URLField(),
+        }), 404: ErrorResponse},
+    )
+    @action(detail=True, methods=["post"])
+    def checkout(self, request, pk=None):
+        payment = self.get_object()
+        if request.data:
+            raise APIError("invalid_request", "This operation does not accept a request body.")
+        try:
+            url = checkout_url(payment)
+        except RobokassaError as exc:
+            raise APIError("invalid_request", str(exc))
+        response = Response({"url": url})
+        response["Cache-Control"] = "no-store"
+        return response
+
+
+class PlainTextRenderer(BaseRenderer):
+    media_type = "text/plain"
+    format = "txt"
+    charset = "utf-8"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        if isinstance(data, str):
+            return data.encode(self.charset)
+        return JSONRenderer().render(data, accepted_media_type, renderer_context)
+
+
+class RobokassaResultView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = []
+    parser_classes = [FormParser]
+    renderer_classes = [PlainTextRenderer, JSONRenderer]
+
+    @extend_schema(
+        operation_id="receiveRobokassaResult", tags=["Provider webhooks"],
+        summary="Receive a Robokassa payment confirmation",
+        request=inline_serializer("RobokassaResultRequest", fields={
+            "OutSum": serializers.RegexField(r"^[0-9]{1,10}(?:\.[0-9]{1,6})?$"),
+            "InvId": serializers.RegexField(r"^[1-9][0-9]{0,18}$"),
+            "SignatureValue": serializers.RegexField(r"^[0-9a-fA-F]{64}$"),
+            "Shp_cf": serializers.RegexField(r"^[a-f0-9]{32}$"),
+            "Fee": serializers.CharField(required=False),
+            "EMail": serializers.CharField(required=False),
+            "PaymentMethod": serializers.CharField(required=False),
+            "IncCurrLabel": serializers.CharField(required=False),
+        }), responses={(200, "text/plain"): OpenApiTypes.STR}, auth=[],
+    )
+    def post(self, request):
+        try:
+            payment_id = receive_result(request.data)
+        except RobokassaError:
+            raise APIError("invalid_request", "Invalid Robokassa payment result.")
+        return HttpResponse(f"OK{payment_id}", content_type="text/plain")
 
 
 class WebhookView(APIView):

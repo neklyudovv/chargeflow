@@ -103,7 +103,11 @@ def contract_components(result, generator, request, public):
     components.pop("BlankEnum", None)
     for name, component in components.items():
         if name.endswith("Request") and component.get("type") == "object":
-            component["additionalProperties"] = False
+            component["additionalProperties"] = name == "RobokassaResultRequest"
+            if name == "RobokassaResultRequest":
+                component["propertyNames"] = {
+                    "anyOf": [{"const": "Shp_cf"}, {"not": {"pattern": "^Shp_"}}],
+                }
     return result
 
 

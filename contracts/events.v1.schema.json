@@ -21,6 +21,7 @@
       }
     }}},
     {"properties": {"event_type": {"const": "subscription.created"}, "payload": {"$ref": "#/$defs/subscription"}}},
+    {"properties": {"event_type": {"const": "subscription.payment_pending"}, "payload": {"$ref": "#/$defs/subscription"}}},
     {"properties": {"event_type": {"const": "subscription.activated"}, "payload": {"$ref": "#/$defs/subscription"}}},
     {"properties": {"event_type": {"const": "subscription.renewed"}, "payload": {"$ref": "#/$defs/subscription"}}},
     {"properties": {"event_type": {"const": "subscription.overdue"}, "payload": {
@@ -59,7 +60,7 @@
       "properties": {"active": {"type": "boolean"}, "until": {}, "reason": {}},
       "oneOf": [
         {"properties": {"active": {"const": true}, "until": {"$ref": "#/$defs/time"}, "reason": {"enum": ["active", "trial"]}}},
-        {"properties": {"active": {"const": false}, "until": {"type": "null"}, "reason": {"enum": ["no_subscription", "canceled", "expired", "scheduled", "overdue"]}}}
+        {"properties": {"active": {"const": false}, "until": {"type": "null"}, "reason": {"enum": ["no_subscription", "canceled", "expired", "scheduled", "overdue", "payment_pending"]}}}
       ]
     },
     "id": {"type": "integer", "minimum": 1},

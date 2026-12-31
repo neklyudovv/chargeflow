@@ -9,7 +9,7 @@ from subscriptions.domain.models import Subscription, SubscriptionStatus
 from subscriptions.models import EntitlementBoundary
 
 GRANTING_STATUSES = (SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIAL)
-INACTIVE_REASONS = ("overdue", "scheduled", "expired", "canceled", "no_subscription")
+INACTIVE_REASONS = ("payment_pending", "overdue", "scheduled", "expired", "canceled", "no_subscription")
 
 
 def _periods(customer_id, organization_id):

@@ -41,6 +41,7 @@ class PaymentAttempt(models.Model):
     idempotency_key = models.CharField(
         max_length=255, null=True, blank=True
     )
+    dispatch_started_at = models.DateTimeField(null=True, editable=False)
     attempted_at = models.DateTimeField(auto_now_add=True)
     # a provider success that could not be applied to the invoice: money may need a refund
     needs_reconciliation = models.BooleanField(default=False, db_default=False)

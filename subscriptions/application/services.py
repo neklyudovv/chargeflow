@@ -1,6 +1,7 @@
 import calendar
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -30,6 +31,15 @@ class SubscriptionError(ValueError):
         super().__init__(message)
 
 
+def _validate_robokassa(merchant, test_mode, organization_id):
+    from payments.infrastructure.robokassa import RobokassaError, validate_config
+
+    try:
+        validate_config(merchant, test_mode, organization_id)
+    except RobokassaError:
+        raise SubscriptionError("Payment provider is unavailable for this project.") from None
+
+
 class SubscriptionService:
     @staticmethod
     def _add_months(dt, months, anchor_day=None):
@@ -40,16 +50,17 @@ class SubscriptionService:
         return dt.replace(year=year, month=month, day=day)
 
     @staticmethod
-    def _compute_period_end(start, plan: Plan, anchor_day=None):
-        if plan.interval == "day":
+    def _compute_period_end(start, plan: Plan, anchor_day=None, interval=None):
+        interval = interval or plan.interval
+        if interval == "day":
             return start + timedelta(days=1)
-        if plan.interval == "week":
+        if interval == "week":
             return start + timedelta(weeks=1)
-        if plan.interval == "month":
+        if interval == "month":
             return SubscriptionService._add_months(start, 1, anchor_day)
-        if plan.interval == "year":
+        if interval == "year":
             return SubscriptionService._add_months(start, 12, anchor_day)
-        raise ValueError(f"Unknown billing interval '{plan.interval}'")
+        raise ValueError(f"Unknown billing interval '{interval}'")
 
     @staticmethod
     @transaction.atomic
@@ -74,15 +85,27 @@ class SubscriptionService:
         if plan.status != PlanStatus.ACTIVE:
             raise SubscriptionError(f"Cannot subscribe to a plan with status '{plan.status}'", code="plan_not_active")
 
+        provider = settings.PAYMENT_PROVIDER
+        if provider == "robokassa":
+            _validate_robokassa(settings.ROBOKASSA_MERCHANT_LOGIN, settings.ROBOKASSA_TEST_MODE, organization_id)
+            if plan.currency != "RUB" or plan.price <= 0:
+                raise SubscriptionError("Robokassa requires a positive RUB plan price.")
         with entitlement_change(customer.pk, organization_id) as now:
             has_trial = plan.trial_period_days > 0
 
             subscription = Subscription.objects.create(
                 customer=customer,
                 plan=plan,
-                status=SubscriptionStatus.TRIAL if has_trial else SubscriptionStatus.ACTIVE,
+                status=(SubscriptionStatus.TRIAL if has_trial else (
+                    SubscriptionStatus.PAYMENT_PENDING if provider == "robokassa" else SubscriptionStatus.ACTIVE
+                )),
+                payment_provider=provider,
+                payment_merchant=settings.ROBOKASSA_MERCHANT_LOGIN if provider == "robokassa" else "",
+                payment_test_mode=settings.ROBOKASSA_TEST_MODE,
+                pending_mrr=monthly_revenue(plan) if provider == "robokassa" and not has_trial else None,
+                pending_interval=plan.interval if provider == "robokassa" and not has_trial else "",
                 idempotency_key=idempotency_key,
-                recognized_mrr=None if has_trial else monthly_revenue(plan),
+                recognized_mrr=None if has_trial or provider == "robokassa" else monthly_revenue(plan),
                 mrr_currency=None if has_trial else plan.currency,
                 billing_anchor_day=now.day,
                 current_period_start=now,
@@ -93,7 +116,7 @@ class SubscriptionService:
                 ),
             )
 
-            subscription_event(subscription, "subscription.created", "none" if has_trial else "new")
+            subscription_event(subscription, "subscription.created", "none" if has_trial or provider == "robokassa" else "new")
         InvoiceService.generate_for_subscription(subscription)
         return subscription
 
@@ -119,38 +142,79 @@ class SubscriptionService:
         if not SubscriptionService.is_trial_to_activate(subscription):
             raise SubscriptionError(f"Cannot activate subscription with status '{subscription.status}'", code="invalid_transition")
 
+        if subscription.payment_provider == "robokassa":
+            _validate_robokassa(subscription.payment_merchant, subscription.payment_test_mode, subscription.organization_id)
+            if subscription.plan.currency != "RUB" or subscription.plan.price <= 0:
+                raise SubscriptionError("Robokassa requires a positive RUB plan price.")
         with entitlement_change(subscription.customer_id, subscription.organization_id) as now:
-            subscription.transition_to(SubscriptionStatus.ACTIVE)
+            target = SubscriptionStatus.PAYMENT_PENDING if subscription.payment_provider == "robokassa" else SubscriptionStatus.ACTIVE
+            subscription.transition_to(target)
             start = min(now, subscription.current_period_end)
             subscription.current_period_start = start
             subscription.billing_anchor_day = start.day
             subscription.current_period_end = SubscriptionService._compute_period_end(start, subscription.plan, start.day)
-            subscription.recognized_mrr = monthly_revenue(subscription.plan)
+            amount = monthly_revenue(subscription.plan)
+            subscription.pending_mrr = amount if target == SubscriptionStatus.PAYMENT_PENDING else None
+            subscription.pending_interval = subscription.plan.interval if target == SubscriptionStatus.PAYMENT_PENDING else ""
+            subscription.recognized_mrr = None if target == SubscriptionStatus.PAYMENT_PENDING else amount
             subscription.mrr_currency = subscription.plan.currency
             subscription.save(update_fields=[
                 "current_period_start", "current_period_end", "billing_anchor_day",
-                "recognized_mrr", "mrr_currency", "updated_at",
+                "recognized_mrr", "pending_mrr", "pending_interval", "mrr_currency", "updated_at",
             ])
 
-            subscription_event(subscription, "subscription.activated", "new")
+            if target == SubscriptionStatus.ACTIVE:
+                subscription_event(subscription, "subscription.activated", "new")
+            else:
+                subscription_event(subscription, "subscription.payment_pending")
         InvoiceService.generate_for_subscription(subscription)
 
     @staticmethod
     @transaction.atomic
     def mark_overdue(subscription: Subscription) -> None:
         subscription = Subscription.objects.select_for_update().get(pk=subscription.pk)
-        if subscription.status != SubscriptionStatus.ACTIVE:
+        if subscription.status not in (SubscriptionStatus.ACTIVE, SubscriptionStatus.PAYMENT_PENDING):
             return
         with entitlement_change(subscription.customer_id, subscription.organization_id):
             subscription.transition_to(SubscriptionStatus.OVERDUE)
             subscription_event(subscription, "subscription.overdue")
 
     @staticmethod
+    def align_first_payment(subscription: Subscription, invoice) -> None:
+        if subscription.payment_provider != "robokassa" or subscription.recognized_mrr is not None:
+            return
+        if not subscription.pending_interval or subscription.pending_mrr is None:
+            raise SubscriptionError("Initial payment has no billing snapshot.")
+        old_start, old_end = invoice.period_start, invoice.period_end
+        start = timezone.now()
+        end = SubscriptionService._compute_period_end(
+            start, subscription.plan, start.day, interval=subscription.pending_interval,
+        )
+        subscription.current_period_start = start
+        subscription.current_period_end = end
+        subscription.billing_anchor_day = start.day
+        subscription.save(update_fields=[
+            "current_period_start", "current_period_end", "billing_anchor_day", "updated_at",
+        ])
+        invoice.period_start = start
+        invoice.period_end = end
+        invoice.save(update_fields=["period_start", "period_end", "updated_at"])
+        old_dates = f" ({old_start.date()} - {old_end.date()})"
+        new_dates = f" ({start.date()} - {end.date()})"
+        for line in invoice.lines.all():
+            if line.description.endswith(old_dates):
+                line.description = line.description.removesuffix(old_dates) + new_dates
+                line.save(update_fields=["description"])
+
+    @staticmethod
     @transaction.atomic
     def reactivate(subscription: Subscription) -> None:
         # only OVERDUE -> ACTIVE, and only once no failed invoices are left
         subscription = Subscription.objects.select_for_update().get(pk=subscription.pk)
-        if subscription.status != SubscriptionStatus.OVERDUE:
+        first_payment = subscription.payment_provider == "robokassa" and subscription.recognized_mrr is None
+        if subscription.status != SubscriptionStatus.OVERDUE and not (
+            first_payment and subscription.status == SubscriptionStatus.PAYMENT_PENDING
+        ):
             return
         if subscription.invoices.filter(
             status__in=[InvoiceStatus.FAILED, InvoiceStatus.OVERDUE]
@@ -163,7 +227,12 @@ class SubscriptionService:
                 # unreachable under a real lock; without one (sqlite) the newer state wins
                 return
 
-            subscription_event(subscription, "subscription.activated", "reactivation")
+            if first_payment:
+                subscription.recognized_mrr = subscription.pending_mrr
+                subscription.pending_mrr = None
+                subscription.pending_interval = ""
+                subscription.save(update_fields=["recognized_mrr", "pending_mrr", "pending_interval", "updated_at"])
+            subscription_event(subscription, "subscription.activated", "new" if first_payment else "reactivation")
 
     @staticmethod
     @transaction.atomic
@@ -173,7 +242,7 @@ class SubscriptionService:
     ) -> None:
         subscription = Subscription.objects.select_for_update().get(pk=subscription.pk)
         with entitlement_change(subscription.customer_id, subscription.organization_id):
-            movement = "none" if subscription.status == SubscriptionStatus.TRIAL else "churn"
+            movement = "none" if subscription.recognized_mrr is None else "churn"
             subscription.transition_to(SubscriptionStatus.CANCELED)
             subscription.canceled_reason = reason
             subscription.save(update_fields=["canceled_reason", "updated_at"])
@@ -193,6 +262,12 @@ class SubscriptionService:
             raise SubscriptionError(f"Cannot renew subscription with status '{subscription.status}'", code="invalid_transition")
         if not SubscriptionService.is_due_for_renewal(subscription):
             raise SubscriptionError("Cannot renew a subscription before its period has ended", code="renewal_not_due")
+        if subscription.payment_provider == "robokassa":
+            _validate_robokassa(subscription.payment_merchant, subscription.payment_test_mode, subscription.organization_id)
+            if subscription.invoices.exclude(status=InvoiceStatus.PAID).exists():
+                raise SubscriptionError("Cannot renew while an invoice remains unpaid.")
+            if subscription.plan.currency != "RUB" or subscription.plan.price <= 0:
+                raise SubscriptionError("Robokassa requires a positive RUB plan price.")
 
         with entitlement_change(subscription.customer_id, subscription.organization_id):
             anchor_day = subscription.billing_anchor_day or subscription.current_period_start.day

@@ -9,6 +9,7 @@ from plans.models import Plan
 class SubscriptionStatus(models.TextChoices):
     TRIAL = "trial", "Trial"
     ACTIVE = "active", "Active"
+    PAYMENT_PENDING = "payment_pending", "Payment pending"
     OVERDUE = "overdue", "Overdue"
     CANCELED = "canceled", "Canceled"
 
@@ -19,7 +20,8 @@ class CancellationReason(models.TextChoices):
 
 
 SUBSCRIPTION_TRANSITIONS: dict[str, set[str]] = {
-    SubscriptionStatus.TRIAL: {SubscriptionStatus.ACTIVE, SubscriptionStatus.CANCELED},
+    SubscriptionStatus.TRIAL: {SubscriptionStatus.ACTIVE, SubscriptionStatus.PAYMENT_PENDING, SubscriptionStatus.CANCELED},
+    SubscriptionStatus.PAYMENT_PENDING: {SubscriptionStatus.ACTIVE, SubscriptionStatus.OVERDUE, SubscriptionStatus.CANCELED},
     SubscriptionStatus.ACTIVE: {SubscriptionStatus.OVERDUE, SubscriptionStatus.CANCELED},
     SubscriptionStatus.OVERDUE: {SubscriptionStatus.ACTIVE, SubscriptionStatus.CANCELED},
     SubscriptionStatus.CANCELED: set(),
@@ -46,6 +48,11 @@ class Subscription(models.Model):
     )
     current_period_start = models.DateTimeField()
     current_period_end = models.DateTimeField()
+    payment_provider = models.CharField(max_length=50, default="mock", editable=False)
+    payment_merchant = models.CharField(max_length=255, blank=True, default="", editable=False)
+    payment_test_mode = models.BooleanField(default=True, editable=False)
+    pending_interval = models.CharField(max_length=20, blank=True, default="", editable=False)
+    pending_mrr = models.DecimalField(max_digits=18, decimal_places=4, null=True, editable=False)
     recognized_mrr = models.DecimalField(max_digits=18, decimal_places=4, null=True, editable=False)
     mrr_currency = models.CharField(max_length=3, null=True, editable=False)
     billing_anchor_day = models.PositiveSmallIntegerField(null=True, blank=True)
@@ -64,7 +71,7 @@ class Subscription(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["customer", "plan"],
-                condition=models.Q(status__in=["trial", "active", "overdue"]),
+                condition=models.Q(status__in=["trial", "active", "overdue", "payment_pending"]),
                 name="one_live_subscription_per_customer_plan",
             ),
             models.UniqueConstraint(
@@ -81,8 +88,18 @@ class Subscription(models.Model):
             raise ValidationError("Customer and plan must belong to the same organization.")
         if self.organization_id is not None and self.organization_id != organization_id:
             raise ValidationError("Organization must match the parent record.")
-        if self.pk and Subscription.objects.filter(pk=self.pk).exclude(organization_id=organization_id).exists():
-            raise ValidationError("Cannot move a billing record to another organization.")
+        if self.pk:
+            original = Subscription.objects.filter(pk=self.pk).values(
+                "organization_id", "payment_provider", "payment_merchant", "payment_test_mode",
+            ).first()
+            if original and original["organization_id"] != organization_id:
+                raise ValidationError("Cannot move a billing record to another organization.")
+            if original and (
+                original["payment_provider"] != self.payment_provider
+                or original["payment_merchant"] != self.payment_merchant
+                or original["payment_test_mode"] != self.payment_test_mode
+            ):
+                raise ValidationError("Subscription payment configuration is immutable.")
         self.organization_id = organization_id
 
     @staticmethod
@@ -114,7 +131,10 @@ class Subscription(models.Model):
 
     def transition_to(self, new_status: str) -> None:
         allowed = SUBSCRIPTION_TRANSITIONS.get(self.status, set())
-        if new_status not in allowed:
+        if (
+            new_status not in allowed
+            or (SubscriptionStatus.PAYMENT_PENDING in (self.status, new_status) and self.payment_provider != "robokassa")
+        ):
             raise InvalidStatusTransition(
                 f"Cannot transition from '{self.status}' to '{new_status}'"
             )
