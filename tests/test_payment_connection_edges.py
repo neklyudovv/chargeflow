@@ -78,6 +78,8 @@ def test_live_revision_cannot_reuse_available_unscoped_legacy_test_password(sett
     from cryptography.fernet import Fernet
 
     settings.PAYMENT_CONNECTION_KEY = Fernet.generate_key().decode()
+    settings.DEBUG = False
+    settings.PAYMENT_ALLOW_LEGACY_SANDBOX = True
     settings.ROBOKASSA_PROJECT_ID = None
     settings.ROBOKASSA_TEST_MODE = True
     settings.ROBOKASSA_MERCHANT_LOGIN = "legacy-shop"

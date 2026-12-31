@@ -122,6 +122,10 @@ def test_live_project_restriction_prevents_initiation_and_callback(parent, organ
     other_customer = Customer.objects.create(organization=other, email="other@example.com")
     other_plan = type(plan).objects.create(organization=other, name="RUB", currency="RUB", price="3.00")
     shop.ROBOKASSA_TEST_MODE = False
+    shop.DEBUG = False
+    with pytest.raises(SubscriptionError):
+        SubscriptionService.create(other_customer, other_plan)
+    shop.DEBUG = True
     allowed = SubscriptionService.create(other_customer, other_plan)
     assert allowed.payment_provider == "robokassa"
     assert allowed.payment_merchant == shop.ROBOKASSA_MERCHANT_LOGIN
