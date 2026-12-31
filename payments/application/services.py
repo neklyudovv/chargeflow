@@ -126,8 +126,8 @@ class PaymentService:
             currency=invoice.currency,
             provider=subscription.payment_provider,
             provider_idempotency_key=uuid.uuid4().hex,
-            provider_customer_id=customer.provider_customer_id,
-            provider_payment_method_id=customer.provider_payment_method_id,
+            provider_customer_id=customer.provider_customer_id if subscription.payment_provider == "mock" else "",
+            provider_payment_method_id=customer.provider_payment_method_id if subscription.payment_provider == "mock" else "",
             status=PaymentStatus.PENDING,
             idempotency_key=idempotency_key,
         )
@@ -136,12 +136,12 @@ class PaymentService:
         return payment, True
 
     @staticmethod
-    def _charge(payment_id: int, *, recover=False) -> PaymentAttempt:
+    def _charge(payment_id: int) -> PaymentAttempt:
         payment = PaymentAttempt.objects.get(pk=payment_id)
         if payment.status != PaymentStatus.PENDING or payment.needs_reconciliation:
             return payment
         if payment.provider == "robokassa":
-            operation, request = robokassa.prepare(payment.pk, recover=recover)
+            operation, request = robokassa.prepare(payment.pk)
             gateway = get_payment_gateway(payment.provider)
             if operation is None:
                 return PaymentAttempt.objects.get(pk=payment_id)
@@ -269,7 +269,7 @@ class PaymentService:
             )
             recovered = invoice.first_failed_at is not None or invoice.status in (InvoiceStatus.FAILED, InvoiceStatus.OVERDUE)
             payment_event(payment, subscription, "payment.succeeded", is_recovery=recovered)
-            SubscriptionService.align_first_payment(subscription, invoice)
+            SubscriptionService._align_first_payment(subscription, invoice)
             InvoiceService.mark_paid(invoice)
             SubscriptionService.reactivate(subscription)
             return
@@ -307,7 +307,7 @@ class PaymentService:
         ).first()
         if payment is None:
             return None
-        return PaymentService._charge(payment.pk, recover=True)
+        return PaymentService._charge(payment.pk)
 
     @staticmethod
     @transaction.atomic

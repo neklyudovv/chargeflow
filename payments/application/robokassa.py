@@ -49,14 +49,22 @@ def checkout_url(payment):
             ).exists()
         ):
             raise robokassa.RobokassaError("This payment cannot be opened for checkout.")
-        return robokassa.checkout_url(_request(payment, subscription))
+        url = robokassa.checkout_url(_request(payment, subscription))
+        if payment.dispatch_started_at is None:
+            payment.dispatch_started_at = timezone.now()
+            payment.save(update_fields=["dispatch_started_at"])
+        return url
 
 
-def prepare(payment_id, *, recover=False):
+def prepare(payment_id):
     with transaction.atomic():
         subscription, invoice, payment = _locked_payment(payment_id)
         robokassa.validate_config(subscription.payment_merchant, subscription.payment_test_mode, subscription.organization_id)
         if payment.provider != "robokassa" or payment.status != PaymentStatus.PENDING or payment.needs_reconciliation:
+            return None, None
+        if payment.dispatch_started_at:
+            if not subscription.payment_test_mode:
+                return "status", _request(payment, subscription)
             return None, None
         parent = PaymentAttempt.objects.filter(
             invoice__subscription=subscription,
@@ -64,12 +72,6 @@ def prepare(payment_id, *, recover=False):
             status=PaymentStatus.SUCCESS,
         ).order_by("pk").first()
         if parent is None:
-            if recover and not subscription.payment_test_mode:
-                return "status", _request(payment, subscription)
-            return None, None
-        if payment.dispatch_started_at:
-            if not subscription.payment_test_mode:
-                return "status", _request(payment, subscription, parent.pk)
             return None, None
         if subscription.status == SubscriptionStatus.CANCELED or invoice.status not in PAYABLE_INVOICE_STATUSES:
             return None, None

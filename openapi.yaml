@@ -3315,6 +3315,18 @@ paths:
                     message: The key is already bound to another request.
                     fields: {}
           description: Conflict
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: service_unavailable
+                    message: Payment event verification is temporarily unavailable.
+                    fields: {}
+          description: Service Unavailable
         '405':
           content:
             application/json:

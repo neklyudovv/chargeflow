@@ -47,6 +47,10 @@ def reconcile_stuck():
             status=PaymentStatus.PENDING,
             needs_reconciliation=False,
             attempted_at__lte=timezone.now() - STUCK_CHARGE_AFTER,
+        ).exclude(
+            provider="robokassa",
+            dispatch_started_at__isnull=True,
+            invoice__subscription__recognized_mrr__isnull=True,
         ).values_list("pk", flat=True)
     )
     for payment_id in pending_ids:

@@ -19,7 +19,7 @@ def subscription_event(subscription, event_type, movement_type="none", **details
     if event_type == "subscription.overdue":
         at_risk = subscription.recognized_mrr
         if at_risk is None:
-            at_risk = monthly_revenue(subscription.plan)
+            at_risk = subscription.pending_mrr if subscription.pending_mrr is not None else monthly_revenue(subscription.plan)
         details["at_risk_mrr"] = format(at_risk, "f")
     services.record_event(subscription.organization_id, event_type, {
         "subscription_id": subscription.pk,

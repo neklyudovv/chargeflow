@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import re
 from decimal import Decimal, InvalidOperation
 from urllib.error import URLError
@@ -11,6 +12,8 @@ from django.conf import settings
 
 from payments.application.gateway import ChargeRequest, ChargeResult
 
+
+logger = logging.getLogger(__name__)
 
 HOST = "https://auth.robokassa.ru"
 RECURRING_PATH = "/Merchant/Recurring"
@@ -123,8 +126,11 @@ class RobokassaGateway:
             raise RobokassaError("Recurring payment requires a confirmed parent.")
         fields = request_fields(request)
         try:
-            post_form(RECURRING_PATH, fields)
+            response = post_form(RECURRING_PATH, fields)
+            if response.strip() != f"OK{request.payment_id}".encode():
+                logger.warning("Robokassa recurring submission %s has an ambiguous response", request.payment_id)
         except (OSError, URLError, RobokassaError):
+            logger.warning("Robokassa recurring submission %s has an ambiguous outcome", request.payment_id)
             return None
         return None
 
@@ -141,25 +147,46 @@ class RobokassaGateway:
             body = post_form(STATE_PATH, fields)
             root = ElementTree.fromstring(body)
             ns = "{http://merchant.roboxchange.com/WebService/}"
-            if root.findtext(f"{ns}Result/{ns}Code") != "0":
+            if root.tag != f"{ns}OperationStateResponse":
+                raise RobokassaError("Invalid status response.")
+            def unique(path):
+                values = root.findall(path)
+                if len(values) != 1 or values[0].text is None:
+                    raise RobokassaError("Invalid status response.")
+                return values[0].text
+            def require_section(name):
+                if len(root.findall(f"{ns}{name}")) != 1:
+                    raise RobokassaError("Invalid status response.")
+            require_section("Result")
+            if unique(f"{ns}Result/{ns}Code") != "0":
                 return None
-            state = root.findtext(f"{ns}State/{ns}Code")
+            require_section("State")
+            state = unique(f"{ns}State/{ns}Code")
             if state not in ("10", "60", "100"):
                 return None
-            fields = root.findall(f"{ns}UserFields/{ns}Field")
-            bindings = [field.findtext(f"{ns}Value") for field in fields
-                        if field.findtext(f"{ns}Name") == BINDING]
-            amount = root.findtext(f"{ns}Info/{ns}OutSum", "")
-            currency = root.findtext(f"{ns}Info/{ns}OutCurrLabel")
+            require_section("Info")
+            require_section("UserFields")
+            entries = root.findall(f"{ns}UserFields/{ns}Field")
+            bindings = []
+            for entry in entries:
+                names = entry.findall(f"{ns}Name")
+                values = entry.findall(f"{ns}Value")
+                if len(names) != 1 or len(values) != 1:
+                    raise RobokassaError("Invalid status response.")
+                if names[0].text == BINDING:
+                    bindings.append(values[0].text)
+            amount = unique(f"{ns}Info/{ns}OutSum")
+            currency = unique(f"{ns}Info/{ns}OutCurrLabel")
             if (
                 len(bindings) != 1
                 or bindings[0] != request.idempotency_key
                 or not AMOUNT_PATTERN.fullmatch(amount)
                 or Decimal(amount) != request.amount
-                or currency not in (None, "", "RUB")
+                or currency != "RUB"
             ):
-                return None
+                raise RobokassaError("Invalid status response.")
             return ChargeResult(state == "100", str(request.payment_id),
                                 {"status": "ok" if state == "100" else "declined"})
         except (OSError, URLError, RobokassaError, ElementTree.ParseError, InvalidOperation):
+            logger.warning("Robokassa status response for %s could not be verified", request.payment_id)
             return None

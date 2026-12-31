@@ -161,6 +161,7 @@ def test_live_poll_only_settles_correlated_terminal_states(parent, shop, monkeyp
     Subscription.objects.filter(pk=sub.pk).update(payment_test_mode=False)
     shop.ROBOKASSA_TEST_MODE = False
     shop.ROBOKASSA_PROJECT_ID = sub.organization_id
+    checkout_fields(sub.organization, parent)
     monkeypatch.setattr(robokassa, "post_form", lambda path, fields: state_xml(parent, state))
     PaymentService.recover_pending(parent.pk)
     parent.refresh_from_db()
@@ -175,6 +176,7 @@ def test_live_poll_rejects_mismatched_provider_evidence(parent, shop, monkeypatc
     Subscription.objects.filter(pk=sub.pk).update(payment_test_mode=False)
     shop.ROBOKASSA_TEST_MODE = False
     shop.ROBOKASSA_PROJECT_ID = sub.organization_id
+    checkout_fields(sub.organization, parent)
     values = {"binding": "0" * 32, "amount": "0.01", "currency": "USD"}
     monkeypatch.setattr(robokassa, "post_form", lambda path, fields: state_xml(parent, "100", **{alter: values[alter]}))
     PaymentService.recover_pending(parent.pk)
@@ -189,6 +191,7 @@ def test_first_failure_then_success_reanchors_and_recognizes_once(parent, organi
     Subscription.objects.filter(pk=sub.pk).update(payment_test_mode=False)
     shop.ROBOKASSA_TEST_MODE = False
     shop.ROBOKASSA_PROJECT_ID = sub.organization_id
+    checkout_fields(sub.organization, parent)
     monkeypatch.setattr(robokassa, "post_form", lambda path, fields: state_xml(parent, "10"))
     PaymentService.recover_pending(parent.pk)
     sub.refresh_from_db()

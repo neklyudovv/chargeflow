@@ -39,7 +39,7 @@ class PaymentAttemptViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mi
     @extend_schema(
         operation_id="createPaymentAttempt", summary="Attempt an invoice payment",
         description="",
-        request=CreatePaymentAttemptRequest, responses={201: PaymentAttemptResponse, 409: ErrorResponse},
+        request=CreatePaymentAttemptRequest, responses={201: PaymentAttemptResponse, 409: ErrorResponse, 503: ErrorResponse},
         parameters=[OpenApiParameter(name="Idempotency-Key", type={"type": "string", "minLength": 1, "maxLength": 255}, location=OpenApiParameter.HEADER, description="")],
         examples=[OpenApiExample("Pay an invoice", value={"invoice_id": 1}, request_only=True)],
     )
@@ -50,6 +50,8 @@ class PaymentAttemptViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mi
         serializer.is_valid(raise_exception=True)
         try:
             payment = PaymentService.attempt(serializer.validated_data["invoice"], idempotency_key=get_idempotency_key(request))
+        except RobokassaError:
+            raise APIError("service_unavailable", "Payment provider is temporarily unavailable.", status_code=503)
         except IdempotencyConflict as exc:
             raise APIError(exc.code, str(exc), status_code=409)
         except InvoiceNotPayable as exc:

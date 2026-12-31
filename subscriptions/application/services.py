@@ -180,7 +180,7 @@ class SubscriptionService:
             subscription_event(subscription, "subscription.overdue")
 
     @staticmethod
-    def align_first_payment(subscription: Subscription, invoice) -> None:
+    def _align_first_payment(subscription: Subscription, invoice) -> None:
         if subscription.payment_provider != "robokassa" or subscription.recognized_mrr is not None:
             return
         if not subscription.pending_interval or subscription.pending_mrr is None:
@@ -216,9 +216,15 @@ class SubscriptionService:
             first_payment and subscription.status == SubscriptionStatus.PAYMENT_PENDING
         ):
             return
-        if subscription.invoices.filter(
-            status__in=[InvoiceStatus.FAILED, InvoiceStatus.OVERDUE]
+        if first_payment and not subscription.invoices.filter(
+            status=InvoiceStatus.PAID, payment_attempts__provider="robokassa",
+            payment_attempts__status="success",
         ).exists():
+            return
+        blocked_statuses = [InvoiceStatus.FAILED, InvoiceStatus.OVERDUE]
+        if subscription.payment_provider == "robokassa":
+            blocked_statuses += [InvoiceStatus.DRAFT, InvoiceStatus.ISSUED]
+        if subscription.invoices.filter(status__in=blocked_statuses).exists():
             return
         with entitlement_change(subscription.customer_id, subscription.organization_id):
             try:
