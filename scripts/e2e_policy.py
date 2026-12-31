@@ -1,6 +1,9 @@
 import os
+import subprocess
+import sys
 import time
 from datetime import timedelta
+from pathlib import Path
 
 import django
 
@@ -100,3 +103,5 @@ assert fact_ids and len(fact_ids) == len(set(fact_ids))
 assert len(outbox_ids) == len(set(outbox_ids))
 assert set(fact_ids) == set(outbox_ids)
 print("real worker 1/3/7 policy passed with synthetic database deadlines; seven wall-clock days were not waited")
+
+subprocess.run([sys.executable, str(Path(__file__).with_name("e2e_robokassa.py"))], check=True)
