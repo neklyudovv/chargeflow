@@ -51,7 +51,8 @@ def test_mock_callback_and_unavailable_key_manual_retry(settings, user, organiza
     from tests.test_project_payment_connections import select, shop, start, fields
     from tests.test_robokassa_acceptance import confirmation, notify, project_client
 
-    settings.PAYMENT_CONNECTION_KEY = Fernet.generate_key().decode()
+    key = Fernet.generate_key().decode()
+    settings.PAYMENT_CONNECTION_KEY = key
     OrganizationMembership.objects.create(user=user, organization=organization, role="owner")
     owner = client_for(user)
     plan.currency = "RUB"
@@ -65,12 +66,8 @@ def test_mock_callback_and_unavailable_key_manual_retry(settings, user, organiza
     assert response.status_code == 503
     attempt.refresh_from_db()
     assert attempt.status == "pending"
-    settings.PAYMENT_CONNECTION_KEY = Fernet.generate_key().decode()
-    from payments.connections import PaymentConnection
-    PaymentConnection.objects.filter(organization=organization, active=True).update(active=False)
-    mock = PaymentConnection(organization=organization, provider="mock", test_mode=True)
-    mock.seal({})
-    mock.save()
+    settings.PAYMENT_CONNECTION_KEY = key
+    select(owner, organization, {"provider": "mock", "test_mode": True})
     _, mock_attempt = start(organization, plan, "mock@example.com")
     payload["InvId"] = str(mock_attempt.pk)
     assert notify(payload).status_code == 400
