@@ -45,4 +45,6 @@ Copy `.env.example` to `.env` and fill in the required secrets with a separate `
 docker compose up --build --wait
 ```
 
+To collect recurring RUB payments, follow the [Robokassa setup and checkout guide](docs/robokassa.md). The default mock gateway runs without a shop account.
+
 Explore the billing API in [Swagger UI](http://localhost:8000/api/docs/) or browse the [OpenAPI schema](openapi.yaml).
