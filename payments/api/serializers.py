@@ -75,18 +75,23 @@ class PaymentConnectionRequest(serializers.Serializer):
             raise serializers.ValidationError({"test_mode": ["This field is required."]})
         if hasattr(data, "getlist") and any(len(data.getlist(key)) != 1 for key in data):
             raise serializers.ValidationError({"non_field_errors": ["Duplicate fields are not allowed."]})
+        for name in ("merchant_login", "password_1", "password_2"):
+            if name in data and (not isinstance(data[name], str) or not data[name].strip()):
+                raise serializers.ValidationError({"non_field_errors": ["Invalid payment connection."]})
         return super().to_internal_value(data)
 
     def validate(self, attrs):
         if set(self.initial_data) - set(self.fields):
             raise serializers.ValidationError("Unknown field.")
-        if attrs["provider"] == "mock":
-            if not attrs["test_mode"] or any(key in attrs for key in ("merchant_login", "password_1", "password_2")):
-                raise serializers.ValidationError("Mock is available only in test mode.")
-        elif any(not attrs.get(key) for key in ("merchant_login", "password_1", "password_2")):
-            raise serializers.ValidationError("Merchant login and both passwords are required.")
-        elif attrs["password_1"] == attrs["password_2"]:
-            raise serializers.ValidationError("Passwords must be different.")
+        spec = CONNECTORS[attrs["provider"]]
+        fields = spec["fields"]
+        allowed = {field["name"] for field in fields} | {"provider"}
+        if set(self.initial_data) - allowed or any(field["required"] and field["name"] not in attrs for field in fields):
+            raise serializers.ValidationError("Invalid payment connection.")
+        try:
+            spec["validate_config"](attrs)
+        except ValueError:
+            raise serializers.ValidationError("Invalid payment connection.") from None
         return attrs
 
 

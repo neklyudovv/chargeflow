@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import uuid4
 
 import django
+from cryptography.fernet import Fernet
 
 os.environ.update(
     DJANGO_SETTINGS_MODULE="config.settings",
@@ -18,7 +19,7 @@ os.environ.update(
     ROBOKASSA_PASSWORD_2="synthetic-result-secret",
     ROBOKASSA_TEST_MODE="True",
     ROBOKASSA_PROJECT_ID="",
-    PAYMENT_CONNECTION_KEY="MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
+    PAYMENT_CONNECTION_KEY=Fernet.generate_key().decode(),
 )
 django.setup()
 

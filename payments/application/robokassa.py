@@ -34,7 +34,10 @@ def _credentials(subscription):
                 or connection.merchant_login != subscription.payment_merchant or connection.test_mode != subscription.payment_test_mode):
             raise robokassa.RobokassaError("Payment connection does not match the payment.")
         try:
-            return connection.credentials()
+            credentials = connection.credentials()
+            if any(not isinstance(credentials.get(name), str) or not credentials[name] for name in ("password_1", "password_2")):
+                raise ValueError
+            return credentials
         except ValueError:
             raise robokassa.RobokassaError("Payment connection is unavailable.") from None
     robokassa.validate_config(subscription.payment_merchant, subscription.payment_test_mode, subscription.organization_id)
@@ -116,6 +119,8 @@ def receive_result(data):
             subscription, invoice, payment = _locked_payment(payment_id)
         except PaymentAttempt.DoesNotExist as exc:
             raise robokassa.RobokassaError("Unknown payment.") from exc
+        if payment.provider != "robokassa" or subscription.payment_provider != "robokassa":
+            raise robokassa.RobokassaError("Invalid payment result.")
         credentials = _credentials(subscription)
         if "IsTest" in data and (len(data.getlist("IsTest")) != 1 or data["IsTest"] != ("1" if subscription.payment_test_mode else "0")):
             raise robokassa.RobokassaError("Invalid payment result.")

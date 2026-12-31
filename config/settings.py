@@ -280,7 +280,11 @@ SPECTACULAR_SETTINGS = {
         {"name": 'Outbound webhooks'},
         {"name": 'Provider webhooks'},
     ],
-    "SWAGGER_UI_SETTINGS": {"validatorUrl": None, "deepLinking": True, "displayRequestDuration": True, "docExpansion": "list", "filter": True, "persistAuthorization": False},
+    "SWAGGER_UI_SETTINGS": """{validatorUrl: null, deepLinking: true, displayRequestDuration: true, docExpansion: 'list', filter: true, persistAuthorization: false,
+      get plugins() { return [...plugins, () => ({wrapComponents: {
+        curl: (Curl, {React}) => props => props.request?.get("url")?.includes("/payment-connection/")
+          ? null : React.createElement(Curl, props)
+      }})] }}""",
 }
 
 

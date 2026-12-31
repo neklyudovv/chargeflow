@@ -64,7 +64,17 @@ def digest(*parts):
     return hashlib.sha256(":".join(parts).encode("utf-8")).hexdigest()
 
 
+def credentials(request):
+    if not hasattr(request, "password_1"):
+        validate_config(request.merchant, request.test_mode, request.organization_id)
+        return settings.ROBOKASSA_PASSWORD_1, settings.ROBOKASSA_PASSWORD_2
+    if not request.password_1 or not request.password_2:
+        raise RobokassaError("Payment connection is unavailable.")
+    return request.password_1, request.password_2
+
+
 def request_fields(request: ChargeRequest):
+    password_1, _ = credentials(request)
     if (
         request.currency != "RUB" or request.amount <= 0
         or request.payment_id is None or not 1 <= request.payment_id <= 9223372036854775807
@@ -78,7 +88,7 @@ def request_fields(request: ChargeRequest):
         BINDING: request.idempotency_key,
     }
     fields["SignatureValue"] = digest(
-        request.merchant, fields["OutSum"], fields["InvId"], getattr(request, "password_1", "") or settings.ROBOKASSA_PASSWORD_1,
+        request.merchant, fields["OutSum"], fields["InvId"], password_1,
         f"{BINDING}={fields[BINDING]}",
     )
     if request.test_mode:
@@ -139,10 +149,11 @@ class RobokassaGateway:
     def status(self, request: ChargeRequest) -> ChargeResult | None:
         if request.test_mode:
             return None
+        _, password_2 = credentials(request)
         fields = {
             "MerchantLogin": request.merchant,
             "InvoiceID": str(request.payment_id),
-            "Signature": digest(request.merchant, str(request.payment_id), getattr(request, "password_2", "") or settings.ROBOKASSA_PASSWORD_2),
+            "Signature": digest(request.merchant, str(request.payment_id), password_2),
         }
         try:
             body = post_form(STATE_PATH, fields)

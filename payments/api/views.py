@@ -18,6 +18,7 @@ from payments.domain.models import PaymentAttempt
 from payments.infrastructure.signature import WebhookSignatureError, verify_webhook_signature
 from payments.application.robokassa import receive_result
 from payments.infrastructure.robokassa import RobokassaError
+from payments.connections import ConnectionUnavailable
 
 
 @extend_schema(tags=["Payments"])
@@ -50,7 +51,7 @@ class PaymentAttemptViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mi
         serializer.is_valid(raise_exception=True)
         try:
             payment = PaymentService.attempt(serializer.validated_data["invoice"], idempotency_key=get_idempotency_key(request))
-        except RobokassaError:
+        except (RobokassaError, ConnectionUnavailable):
             raise APIError("service_unavailable", "Payment provider is temporarily unavailable.", status_code=503)
         except IdempotencyConflict as exc:
             raise APIError(exc.code, str(exc), status_code=409)
@@ -60,7 +61,7 @@ class PaymentAttemptViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mi
 
 
     @extend_schema(
-        operation_id="createRobokassaCheckout", summary="Get a Robokassa checkout URL",
+        operation_id="createRobokassaCheckout", summary="Get a payment checkout URL",
         request=None, responses={200: inline_serializer("RobokassaCheckoutResponse", fields={
             "url": serializers.URLField(),
         }), 404: ErrorResponse},
@@ -149,14 +150,31 @@ class WebhookView(APIView):
 
 
 class PaymentConnectorView(APIView):
-    @extend_schema(tags=["Payments"], responses={200: ConnectorResponse(many=True)}, auth=[{"tokenAuth": []}])
+    @extend_schema(tags=["Payments"], responses={200: ConnectorResponse(many=True)})
     def get(self, request):
         from payments.connections import CONNECTORS
         return Response([{"provider": name, "fields": spec["fields"]} for name, spec in CONNECTORS.items()])
 
 
+class StrictConnectionJSONParser(JSONParser):
+    def parse(self, stream, media_type=None, parser_context=None):
+        import json
+        from rest_framework.exceptions import ParseError
+        def pairs(items):
+            result = {}
+            for key, value in items:
+                if key in result:
+                    raise ValueError
+                result[key] = value
+            return result
+        try:
+            return json.load(stream, object_pairs_hook=pairs)
+        except (ValueError, UnicodeDecodeError):
+            raise ParseError("Invalid JSON.") from None
+
+
 class PaymentConnectionView(APIView):
-    parser_classes = [FormParser, JSONParser]
+    parser_classes = [FormParser, StrictConnectionJSONParser]
 
     def _organization(self, request):
         from accounts.authentication import ProjectPrincipal
@@ -169,7 +187,7 @@ class PaymentConnectionView(APIView):
             raise APIError("permission_denied", "Owner access required.", status_code=403)
         return org
 
-    @extend_schema(tags=["Payments"], parameters=[OpenApiParameter("X-Organization-Id", int, OpenApiParameter.HEADER)], responses={200: PaymentConnectionResponse}, auth=[{"tokenAuth": []}])
+    @extend_schema(tags=["Payments"], parameters=[OpenApiParameter("X-Organization-Id", int, OpenApiParameter.HEADER)], responses={200: PaymentConnectionResponse, 400: ErrorResponse, 404: ErrorResponse}, auth=[{"tokenAuth": []}])
     def get(self, request):
         from payments.connections import PaymentConnection
         org = self._organization(request)
@@ -178,7 +196,7 @@ class PaymentConnectionView(APIView):
             raise APIError("not_found", "No payment connection configured.", status_code=404)
         return Response(PaymentConnectionResponse(current).data)
 
-    @extend_schema(tags=["Payments"], parameters=[OpenApiParameter("X-Organization-Id", int, OpenApiParameter.HEADER)], request=PaymentConnectionRequest, responses={200: PaymentConnectionResponse}, auth=[{"tokenAuth": []}])
+    @extend_schema(tags=["Payments"], parameters=[OpenApiParameter("X-Organization-Id", int, OpenApiParameter.HEADER)], request=PaymentConnectionRequest, responses={200: PaymentConnectionResponse, 400: ErrorResponse, 503: ErrorResponse}, auth=[{"tokenAuth": []}])
     def put(self, request):
         from payments.connections import ConnectionUnavailable, replace_connection
         org = self._organization(request)
@@ -188,4 +206,6 @@ class PaymentConnectionView(APIView):
             current = replace_connection(org, serializer.validated_data)
         except ConnectionUnavailable:
             raise APIError("service_unavailable", "Payment connection is unavailable.", status_code=503)
+        except ValueError:
+            raise APIError("invalid_request", "Invalid payment connection.")
         return Response(PaymentConnectionResponse(current).data)

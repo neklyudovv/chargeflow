@@ -48,16 +48,48 @@ def validate_mock_plan(plan):
     pass
 
 
+def validate_mock(data):
+    if not data["test_mode"]:
+        raise ValueError
+
+
+def validate_robokassa(data):
+    if data["password_1"] == data["password_2"]:
+        raise ValueError
+
+
 CONNECTORS = {
-    "mock": {"requires_confirmation": False, "validate_plan": validate_mock_plan, "gateway": mock_gateway, "customer_tokens": True, "prepare": None, "checkout": None, "validate_existing": None, "validate_legacy": None, "fields": [
-        {"name": "test_mode", "type": "boolean", "required": True, "secret": False},
-    ]},
-    "robokassa": {"requires_confirmation": True, "validate_plan": validate_robokassa_plan, "gateway": robokassa_gateway, "customer_tokens": False, "prepare": robokassa_prepare, "checkout": robokassa_checkout, "validate_existing": robokassa_credentials, "validate_legacy": robokassa_legacy, "fields": [
-        {"name": "merchant_login", "type": "string", "required": True, "secret": False},
-        {"name": "password_1", "type": "string", "required": True, "secret": True},
-        {"name": "password_2", "type": "string", "required": True, "secret": True},
-        {"name": "test_mode", "type": "boolean", "required": True, "secret": False},
-    ]},
+    "mock": {
+        "validate_config": validate_mock,
+        "requires_confirmation": False,
+        "validate_plan": validate_mock_plan,
+        "gateway": mock_gateway,
+        "customer_tokens": True,
+        "prepare": None,
+        "checkout": None,
+        "validate_existing": None,
+        "validate_legacy": None,
+        "fields": [
+            {"name": "test_mode", "type": "boolean", "required": True, "secret": False},
+        ],
+    },
+    "robokassa": {
+        "validate_config": validate_robokassa,
+        "requires_confirmation": True,
+        "validate_plan": validate_robokassa_plan,
+        "gateway": robokassa_gateway,
+        "customer_tokens": False,
+        "prepare": robokassa_prepare,
+        "checkout": robokassa_checkout,
+        "validate_existing": robokassa_credentials,
+        "validate_legacy": robokassa_legacy,
+        "fields": [
+            {"name": "merchant_login", "type": "string", "required": True, "secret": False},
+            {"name": "password_1", "type": "string", "required": True, "secret": True},
+            {"name": "password_2", "type": "string", "required": True, "secret": True},
+            {"name": "test_mode", "type": "boolean", "required": True, "secret": False},
+        ],
+    },
 }
 
 
@@ -132,6 +164,17 @@ def replace_connection(organization, data):
             if (previous.provider == data["provider"] and previous.test_mode == data["test_mode"]
                     and previous.merchant_login == data.get("merchant_login", "") and old_secrets == secrets):
                 return previous
+        if data["provider"] == "robokassa":
+            if (settings.ROBOKASSA_PROJECT_ID == organization.pk
+                    and settings.ROBOKASSA_MERCHANT_LOGIN == data["merchant_login"]
+                    and settings.ROBOKASSA_TEST_MODE != data["test_mode"]
+                    and set(secrets.values()) & {settings.ROBOKASSA_PASSWORD_1, settings.ROBOKASSA_PASSWORD_2}):
+                raise ValueError("Invalid payment connection.")
+            opposite = PaymentConnection.objects.filter(organization=organization, provider="robokassa",
+                merchant_login=data["merchant_login"], test_mode=not data["test_mode"])
+            for revision in opposite:
+                if set(secrets.values()) & set(revision.credentials().values()):
+                    raise ValueError("Invalid payment connection.")
         PaymentConnection.objects.filter(organization=organization, active=True).update(active=False)
         current = PaymentConnection(organization=organization, provider=data["provider"],
                                     test_mode=data["test_mode"], merchant_login=data.get("merchant_login", ""))

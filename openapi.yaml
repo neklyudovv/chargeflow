@@ -3581,7 +3581,7 @@ paths:
   /api/v1/payment-attempts/{id}/checkout/:
     post:
       operationId: createRobokassaCheckout
-      summary: Get a Robokassa checkout URL
+      summary: Get a payment checkout URL
       parameters:
       - in: header
         name: X-Organization-Id
@@ -3742,6 +3742,32 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaymentConnectionResponse'
           description: OK
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_found
+                    message: Resource not found.
+                    fields: {}
+          description: Not Found
         '405':
           content:
             application/json:
@@ -3849,6 +3875,32 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaymentConnectionResponse'
           description: OK
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: service_unavailable
+                    message: Payment event verification is temporarily unavailable.
+                    fields: {}
+          description: Service Unavailable
         '405':
           content:
             application/json:
@@ -3885,20 +3937,6 @@ paths:
                     message: An unexpected server error occurred.
                     fields: {}
           description: Internal Server Error
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              examples:
-                Example:
-                  value:
-                    code: validation_error
-                    message: Request validation failed.
-                    fields:
-                      non_field_errors:
-                      - Invalid request.
-          description: Bad Request
         '415':
           content:
             application/json:
@@ -3962,6 +4000,7 @@ paths:
       - Payments
       security:
       - tokenAuth: []
+      - ApiKeyAuth: []
       responses:
         '200':
           content:
@@ -8384,6 +8423,36 @@ components:
       - provider
       - test_mode
       additionalProperties: false
+      allOf:
+      - if:
+          properties:
+            provider:
+              const: robokassa
+          required:
+          - provider
+        then:
+          required:
+          - merchant_login
+          - password_1
+          - password_2
+      - if:
+          properties:
+            provider:
+              const: mock
+          required:
+          - provider
+        then:
+          properties:
+            test_mode:
+              const: true
+          not:
+            anyOf:
+            - required:
+              - merchant_login
+            - required:
+              - password_1
+            - required:
+              - password_2
     PaymentConnectionResponse:
       type: object
       properties:

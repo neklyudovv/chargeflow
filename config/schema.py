@@ -108,6 +108,15 @@ def contract_components(result, generator, request, public):
                 component["propertyNames"] = {
                     "anyOf": [{"const": "Shp_cf"}, {"not": {"pattern": "^Shp_"}}],
                 }
+    connection = components.get("PaymentConnectionRequest")
+    if connection:
+        connection["allOf"] = [
+            {"if": {"properties": {"provider": {"const": "robokassa"}}, "required": ["provider"]},
+             "then": {"required": ["merchant_login", "password_1", "password_2"]}},
+            {"if": {"properties": {"provider": {"const": "mock"}}, "required": ["provider"]},
+             "then": {"properties": {"test_mode": {"const": True}},
+                      "not": {"anyOf": [{"required": [name]} for name in ("merchant_login", "password_1", "password_2")]}}},
+        ]
     return result
 
 

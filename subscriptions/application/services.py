@@ -80,7 +80,7 @@ class SubscriptionService:
         from payments.connections import CONNECTORS, ConnectionUnavailable, PaymentConnection
         selected = PaymentConnection.objects.filter(organization_id=organization_id, active=True).first()
         provider = selected.provider if selected else settings.PAYMENT_PROVIDER
-        if not selected and not settings.DEBUG and not settings.PAYMENT_ALLOW_LEGACY_SANDBOX:
+        if not selected and not settings.DEBUG and (not settings.PAYMENT_ALLOW_LEGACY_SANDBOX or (provider == "robokassa" and not settings.ROBOKASSA_TEST_MODE)):
             raise SubscriptionError("Configure a payment connection for this project.")
         if provider not in CONNECTORS:
             raise SubscriptionError("Payment provider is unavailable for this project.")
