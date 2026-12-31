@@ -165,7 +165,12 @@ def replace_connection(organization, data):
                     and previous.merchant_login == data.get("merchant_login", "") and old_secrets == secrets):
                 return previous
         if data["provider"] == "robokassa":
-            if (settings.ROBOKASSA_PROJECT_ID == organization.pk
+            legacy_available = (
+                settings.ROBOKASSA_PROJECT_ID == organization.pk
+                or (settings.ROBOKASSA_PROJECT_ID is None and settings.ROBOKASSA_TEST_MODE
+                    and (settings.DEBUG or settings.PAYMENT_ALLOW_LEGACY_SANDBOX))
+            )
+            if (legacy_available
                     and settings.ROBOKASSA_MERCHANT_LOGIN == data["merchant_login"]
                     and settings.ROBOKASSA_TEST_MODE != data["test_mode"]
                     and set(secrets.values()) & {settings.ROBOKASSA_PASSWORD_1, settings.ROBOKASSA_PASSWORD_2}):

@@ -71,3 +71,21 @@ def test_mock_callback_and_unavailable_key_manual_retry(settings, user, organiza
     _, mock_attempt = start(organization, plan, "mock@example.com")
     payload["InvId"] = str(mock_attempt.pk)
     assert notify(payload).status_code == 400
+
+
+@pytest.mark.django_db(transaction=True)
+def test_live_revision_cannot_reuse_available_unscoped_legacy_test_password(settings, user, organization):
+    from cryptography.fernet import Fernet
+
+    settings.PAYMENT_CONNECTION_KEY = Fernet.generate_key().decode()
+    settings.ROBOKASSA_PROJECT_ID = None
+    settings.ROBOKASSA_TEST_MODE = True
+    settings.ROBOKASSA_MERCHANT_LOGIN = "legacy-shop"
+    settings.ROBOKASSA_PASSWORD_1 = "legacy-one"
+    settings.ROBOKASSA_PASSWORD_2 = "legacy-two"
+    OrganizationMembership.objects.create(user=user, organization=organization, role="owner")
+    client = client_for(user)
+    data = {"provider": "robokassa", "merchant_login": "legacy-shop", "test_mode": False,
+            "password_1": "live-one", "password_2": "legacy-one"}
+    assert client.put("/api/v1/payment-connection/", data, format="json").status_code == 400
+    assert client.get("/api/v1/payment-connection/").status_code == 404
