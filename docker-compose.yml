@@ -105,6 +105,12 @@ services:
       CLICKHOUSE_ANALYST_PASSWORD: ""
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_JWT_SECRET: ""
+      PAYMENT_CONNECTION_KEY: ""
+      PAYMENT_PROVIDER: mock
+      ROBOKASSA_MERCHANT_LOGIN: ""
+      ROBOKASSA_PROJECT_ID: ""
+      ROBOKASSA_PASSWORD_1: ""
+      ROBOKASSA_PASSWORD_2: ""
     restart: "no"
     depends_on:
       db:
@@ -166,6 +172,12 @@ services:
       CLICKHOUSE_ANALYST_PASSWORD: ""
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_JWT_SECRET: ""
+      PAYMENT_CONNECTION_KEY: ""
+      PAYMENT_PROVIDER: mock
+      ROBOKASSA_MERCHANT_LOGIN: ""
+      ROBOKASSA_PROJECT_ID: ""
+      ROBOKASSA_PASSWORD_1: ""
+      ROBOKASSA_PASSWORD_2: ""
     command: ["celery", "-A", "config", "worker", "-Q", "webhooks", "--hostname=worker@%h", "--loglevel=info"]
     healthcheck:
       test: ["CMD", "python", "docker/healthcheck.py", "worker"]
@@ -183,6 +195,12 @@ services:
       CLICKHOUSE_ANALYST_PASSWORD: ""
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_JWT_SECRET: ""
+      PAYMENT_CONNECTION_KEY: ""
+      PAYMENT_PROVIDER: mock
+      ROBOKASSA_MERCHANT_LOGIN: ""
+      ROBOKASSA_PROJECT_ID: ""
+      ROBOKASSA_PASSWORD_1: ""
+      ROBOKASSA_PASSWORD_2: ""
     command: ["celery", "-A", "config", "worker", "-Q", "notifications", "--hostname=worker@%h", "--loglevel=info"]
     healthcheck:
       test: ["CMD", "python", "docker/healthcheck.py", "worker"]
@@ -200,6 +218,12 @@ services:
       CLICKHOUSE_ANALYST_PASSWORD: ""
       REDIS_EVENTS_URL: redis://redis_events:6379/0
       ANALYTICS_JWT_SECRET: ""
+      PAYMENT_CONNECTION_KEY: ""
+      PAYMENT_PROVIDER: mock
+      ROBOKASSA_MERCHANT_LOGIN: ""
+      ROBOKASSA_PROJECT_ID: ""
+      ROBOKASSA_PASSWORD_1: ""
+      ROBOKASSA_PASSWORD_2: ""
     command: ["celery", "-A", "config", "beat", "--scheduler=config.scheduler:HealthcheckedScheduler", "--schedule=/app/run/celerybeat-schedule", "--loglevel=info"]
     healthcheck:
       test: ["CMD", "python", "docker/healthcheck.py", "beat"]

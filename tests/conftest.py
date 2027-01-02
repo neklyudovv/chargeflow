@@ -1,4 +1,6 @@
+import os
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
@@ -14,12 +16,27 @@ def _isolate_from_env():
 
     celery_app.conf.broker_write_url = "memory://"
     locmem = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
-    with override_settings(
+    provider_env = {
+        "PAYMENT_PROVIDER": "mock",
+        "ROBOKASSA_MERCHANT_LOGIN": "",
+        "ROBOKASSA_PASSWORD_1": "",
+        "ROBOKASSA_PASSWORD_2": "",
+        "ROBOKASSA_PROJECT_ID": "",
+        "ROBOKASSA_TEST_MODE": "True",
+    }
+    with patch.dict(os.environ, provider_env), override_settings(
         CELERY_TASK_ALWAYS_EAGER=True,
         CELERY_TASK_EAGER_PROPAGATES=True,
         CACHES=locmem,
         REDIS_EVENTS_URL="",
         PAYMENT_FAILURE_RATE=0.0,
+        PAYMENT_PROVIDER="mock",
+        PAYMENT_ALLOW_LEGACY_SANDBOX=True,
+        ROBOKASSA_MERCHANT_LOGIN="",
+        ROBOKASSA_PASSWORD_1="",
+        ROBOKASSA_PASSWORD_2="",
+        ROBOKASSA_TEST_MODE=True,
+        ROBOKASSA_PROJECT_ID=None,
     ):
         yield
 

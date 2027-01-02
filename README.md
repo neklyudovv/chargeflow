@@ -1,7 +1,7 @@
 # Chargeflow
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![Django](https://img.shields.io/badge/Django-6.0.9-092E20?logo=django&logoColor=white)
+![Django](https://img.shields.io/badge/Django-6.0.11-092E20?logo=django&logoColor=white)
 ![DRF](https://img.shields.io/badge/DRF-3.18-A30000?logo=django&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)
 ![Celery](https://img.shields.io/badge/Celery-5.5-37814A?logo=celery&logoColor=white)
@@ -44,5 +44,7 @@ Copy `.env.example` to `.env` and fill in the required secrets with a separate `
 ```sh
 docker compose up --build --wait
 ```
+
+Before creating subscriptions in production, the project owner selects a payment connection. Choose mock for sandbox billing or follow the [Robokassa setup and checkout guide](docs/robokassa.md) for recurring RUB payments.
 
 Explore the billing API in [Swagger UI](http://localhost:8000/api/docs/) or browse the [OpenAPI schema](openapi.yaml).

@@ -1,6 +1,9 @@
 import os
+import subprocess
+import sys
 import time
 from datetime import timedelta
+from pathlib import Path
 
 import django
 
@@ -11,6 +14,7 @@ from accounts.models import Customer, Organization, User  # noqa: E402
 from events.models import AnalyticsFact, OutboxMessage  # noqa: E402
 from invoices.domain.models import Invoice, InvoiceStatus  # noqa: E402
 from invoices.tasks import run_dunning  # noqa: E402
+from payments.connections import replace_connection  # noqa: E402
 from payments.domain.models import MockChargeReceipt, PaymentStatus  # noqa: E402
 from plans.models import Plan  # noqa: E402
 from subscriptions.application.services import SubscriptionService  # noqa: E402
@@ -31,6 +35,7 @@ user = User(email="dunning@fixtures.invalid")
 user.set_password("synthetic-dunning-password")
 user.save()
 organization = Organization.objects.create(owner=user, name="Dunning worker proof")
+replace_connection(organization, {"provider": "mock", "test_mode": True})
 plan = Plan.objects.create(organization=organization, name="Dunning", price="13.00", currency="USD")
 customer = Customer.objects.create(
     organization=organization,
@@ -100,3 +105,5 @@ assert fact_ids and len(fact_ids) == len(set(fact_ids))
 assert len(outbox_ids) == len(set(outbox_ids))
 assert set(fact_ids) == set(outbox_ids)
 print("real worker 1/3/7 policy passed with synthetic database deadlines; seven wall-clock days were not waited")
+
+subprocess.run([sys.executable, str(Path(__file__).with_name("e2e_robokassa.py"))], check=True)

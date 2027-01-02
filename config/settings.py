@@ -76,6 +76,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework.authtoken',
     'drf_spectacular',
+    'drf_spectacular_sidecar',
     'corsheaders',
     'accounts',
     'plans',
@@ -89,6 +90,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -234,6 +236,8 @@ else:
     }
 
 SPECTACULAR_SETTINGS = {
+    "SWAGGER_UI_DIST": "SIDECAR",
+    "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
     "TITLE": "Chargeflow API",
     "DESCRIPTION": "",
     "VERSION": "1.0.0",
@@ -276,7 +280,11 @@ SPECTACULAR_SETTINGS = {
         {"name": 'Outbound webhooks'},
         {"name": 'Provider webhooks'},
     ],
-    "SWAGGER_UI_SETTINGS": {"deepLinking": True, "displayRequestDuration": True, "docExpansion": "list", "filter": True, "persistAuthorization": False},
+    "SWAGGER_UI_SETTINGS": """{validatorUrl: null, deepLinking: true, displayRequestDuration: true, docExpansion: 'list', filter: true, persistAuthorization: false,
+      get plugins() { return [...plugins, () => ({wrapComponents: {
+        curl: (Curl, {React}) => props => props.request?.get("url")?.includes("/payment-connection/")
+          ? null : React.createElement(Curl, props)
+      }})] }}""",
 }
 
 
@@ -466,3 +474,27 @@ CELERY_BEAT_SCHEDULE = {
 # Mock payment provider: share of charges that are randomly declined (0.0-1.0).
 # defaults to zero for deterministic development
 PAYMENT_FAILURE_RATE = float(os.environ.get("PAYMENT_FAILURE_RATE", "0"))
+
+PAYMENT_PROVIDER = os.environ.get("PAYMENT_PROVIDER", "mock").strip()
+if PAYMENT_PROVIDER not in ("mock", "robokassa"):
+    raise ImproperlyConfigured("PAYMENT_PROVIDER must be mock or robokassa")
+ROBOKASSA_MERCHANT_LOGIN = os.environ.get("ROBOKASSA_MERCHANT_LOGIN", "").strip()
+ROBOKASSA_PASSWORD_1 = os.environ.get("ROBOKASSA_PASSWORD_1", "").strip()
+ROBOKASSA_PASSWORD_2 = os.environ.get("ROBOKASSA_PASSWORD_2", "").strip()
+ROBOKASSA_TEST_MODE = boolean("ROBOKASSA_TEST_MODE", "True")
+project_id = os.environ.get("ROBOKASSA_PROJECT_ID", "").strip()
+if project_id and (not project_id.isascii() or not project_id.isdecimal() or not 1 <= int(project_id) <= 9223372036854775807):
+    raise ImproperlyConfigured("ROBOKASSA_PROJECT_ID must be a positive project ID")
+ROBOKASSA_PROJECT_ID = int(project_id) if project_id else None
+shop_values = (ROBOKASSA_MERCHANT_LOGIN, ROBOKASSA_PASSWORD_1, ROBOKASSA_PASSWORD_2)
+if PAYMENT_PROVIDER == "robokassa" or any(shop_values):
+    if not all(shop_values) or any(
+        value.lower().startswith(("your-", "change-me", "changeme", "replace-me"))
+        for value in shop_values
+    ) or ROBOKASSA_PASSWORD_1 == ROBOKASSA_PASSWORD_2:
+        raise ImproperlyConfigured("Robokassa merchant login and two distinct passwords are required")
+    if not ROBOKASSA_TEST_MODE and ROBOKASSA_PROJECT_ID is None:
+        raise ImproperlyConfigured("ROBOKASSA_PROJECT_ID is required for live payments")
+
+PAYMENT_CONNECTION_KEY = os.environ.get("PAYMENT_CONNECTION_KEY", "")
+PAYMENT_ALLOW_LEGACY_SANDBOX = boolean("PAYMENT_ALLOW_LEGACY_SANDBOX", "False")

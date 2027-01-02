@@ -10,6 +10,11 @@ class ChargeRequest:
     provider_customer_id: str
     provider_payment_method_id: str
     idempotency_key: str
+    payment_id: int | None = None
+    parent_id: int | None = None
+    merchant: str = ""
+    test_mode: bool = True
+    organization_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -20,5 +25,10 @@ class ChargeResult:
 
 
 class PaymentGateway(Protocol):
-    def charge(self, request: ChargeRequest) -> ChargeResult:
+    def charge(self, request: ChargeRequest) -> ChargeResult | None:
+        ...
+
+
+class PaymentStatusGateway(Protocol):
+    def status(self, request: ChargeRequest) -> ChargeResult | None:
         ...

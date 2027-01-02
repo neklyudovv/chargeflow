@@ -3315,6 +3315,18 @@ paths:
                     message: The key is already bound to another request.
                     fields: {}
           description: Conflict
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: service_unavailable
+                    message: Payment event verification is temporarily unavailable.
+                    fields: {}
+          description: Service Unavailable
         '405':
           content:
             application/json:
@@ -3522,6 +3534,518 @@ paths:
                     message: Resource not found.
                     fields: {}
           description: Not Found
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
+  /api/v1/payment-attempts/{id}/checkout/:
+    post:
+      operationId: createRobokassaCheckout
+      summary: Get a payment checkout URL
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this payment attempt.
+        required: true
+      tags:
+      - Payments
+      security:
+      - tokenAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RobokassaCheckoutResponse'
+          description: OK
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_found
+                    message: Resource not found.
+                    fields: {}
+          description: Not Found
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: unsupported_media_type
+                    message: Unsupported request media type.
+                    fields: {}
+          description: Unsupported Media Type
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
+  /api/v1/payment-connection/:
+    get:
+      operationId: payment_connection_retrieve
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      tags:
+      - Payments
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentConnectionResponse'
+          description: OK
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_found
+                    message: Resource not found.
+                    fields: {}
+          description: Not Found
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
+    put:
+      operationId: payment_connection_update
+      parameters:
+      - in: header
+        name: X-Organization-Id
+        schema:
+          type: integer
+      tags:
+      - Payments
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PaymentConnectionRequest'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentConnectionRequest'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentConnectionResponse'
+          description: OK
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: service_unavailable
+                    message: Payment event verification is temporarily unavailable.
+                    fields: {}
+          description: Service Unavailable
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: unsupported_media_type
+                    message: Unsupported request media type.
+                    fields: {}
+          description: Unsupported Media Type
+        '429':
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: throttled
+                    message: Request was throttled.
+                    fields: {}
+          description: Too Many Requests
+        '401':
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_authenticated
+                    message: Authentication credentials were not provided.
+                    fields: {}
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: permission_denied
+                    message: You do not have permission to perform this action.
+                    fields: {}
+          description: Forbidden
+  /api/v1/payment-connectors/:
+    get:
+      operationId: payment_connectors_list
+      tags:
+      - Payments
+      security:
+      - tokenAuth: []
+      - ApiKeyAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConnectorResponse'
+          description: OK
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
         '429':
           headers:
             Retry-After:
@@ -4552,6 +5076,7 @@ paths:
           enum:
           - trial
           - active
+          - payment_pending
           - overdue
           - canceled
           type: string
@@ -6606,6 +7131,110 @@ paths:
                     message: Unsupported request media type.
                     fields: {}
           description: Unsupported Media Type
+  /api/v1/webhooks/robokassa/result/:
+    post:
+      operationId: receiveRobokassaResult
+      summary: Receive a Robokassa payment confirmation
+      parameters:
+      - in: query
+        name: format
+        schema:
+          type: string
+          enum:
+          - json
+          - txt
+      tags:
+      - Provider webhooks
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RobokassaResultRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: OK
+        '405':
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: method_not_allowed
+                    message: Method is not allowed.
+                    fields: {}
+          description: Method Not Allowed
+        '406':
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: not_acceptable
+                    message: Could not satisfy the request Accept header.
+                    fields: {}
+          description: Not Acceptable
+        '500':
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: internal_error
+                    message: An unexpected server error occurred.
+                    fields: {}
+          description: Internal Server Error
+        '400':
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: validation_error
+                    message: Request validation failed.
+                    fields:
+                      non_field_errors:
+                      - Invalid request.
+          description: Bad Request
+        '415':
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                Example:
+                  value:
+                    code: unsupported_media_type
+                    message: Unsupported request media type.
+                    fields: {}
+          description: Unsupported Media Type
   /health/:
     get:
       operationId: getHealth
@@ -6799,6 +7428,34 @@ components:
       - voluntary
       - non_payment
       type: string
+    ConnectorFieldResponse:
+      type: object
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+        required:
+          type: boolean
+        secret:
+          type: boolean
+      required:
+      - name
+      - required
+      - secret
+      - type
+    ConnectorResponse:
+      type: object
+      properties:
+        provider:
+          type: string
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConnectorFieldResponse'
+      required:
+      - fields
+      - provider
     CreateApiKeyRequest:
       type: object
       properties:
@@ -7734,6 +8391,85 @@ components:
       - provider
       - provider_charge_id
       - status
+    PaymentConnectionProviderEnum:
+      enum:
+      - mock
+      - robokassa
+      type: string
+    PaymentConnectionRequest:
+      type: object
+      properties:
+        provider:
+          $ref: '#/components/schemas/PaymentConnectionProviderEnum'
+        test_mode:
+          type: boolean
+        merchant_login:
+          type: string
+          minLength: 1
+          maxLength: 255
+        password_1:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 1
+          maxLength: 255
+        password_2:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 1
+          maxLength: 255
+      required:
+      - provider
+      - test_mode
+      additionalProperties: false
+      allOf:
+      - if:
+          properties:
+            provider:
+              const: robokassa
+          required:
+          - provider
+        then:
+          required:
+          - merchant_login
+          - password_1
+          - password_2
+      - if:
+          properties:
+            provider:
+              const: mock
+          required:
+          - provider
+        then:
+          properties:
+            test_mode:
+              const: true
+          not:
+            anyOf:
+            - required:
+              - merchant_login
+            - required:
+              - password_1
+            - required:
+              - password_2
+    PaymentConnectionResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        provider:
+          type: string
+        merchant_login:
+          type: string
+        test_mode:
+          type: boolean
+      required:
+      - id
+      - merchant_login
+      - provider
+      - test_mode
     PaymentEventPayloadRequest:
       type: object
       properties:
@@ -7874,6 +8610,7 @@ components:
       enum:
       - active
       - trial
+      - payment_pending
       - overdue
       - scheduled
       - expired
@@ -7905,6 +8642,56 @@ components:
       required:
       - token
       - user
+    RobokassaCheckoutResponse:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+      required:
+      - url
+    RobokassaResultRequest:
+      type: object
+      properties:
+        OutSum:
+          type: string
+          minLength: 1
+          pattern: ^[0-9]{1,10}(?:\.[0-9]{1,6})?$
+        InvId:
+          type: string
+          minLength: 1
+          pattern: ^[1-9][0-9]{0,18}$
+        SignatureValue:
+          type: string
+          minLength: 1
+          pattern: ^[0-9a-fA-F]{64}$
+        Shp_cf:
+          type: string
+          minLength: 1
+          pattern: ^[a-f0-9]{32}$
+        Fee:
+          type: string
+          minLength: 1
+        EMail:
+          type: string
+          minLength: 1
+        PaymentMethod:
+          type: string
+          minLength: 1
+        IncCurrLabel:
+          type: string
+          minLength: 1
+      required:
+      - InvId
+      - OutSum
+      - Shp_cf
+      - SignatureValue
+      additionalProperties: true
+      propertyNames:
+        anyOf:
+        - const: Shp_cf
+        - not:
+            pattern: ^Shp_
     RoleEnum:
       enum:
       - owner
@@ -7990,6 +8777,7 @@ components:
       enum:
       - trial
       - active
+      - payment_pending
       - overdue
       - canceled
       type: string

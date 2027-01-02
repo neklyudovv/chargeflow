@@ -9,7 +9,7 @@ from invoices.application.services import InvoiceService
 from invoices.domain.models import PAYABLE_INVOICE_STATUSES, Invoice, InvoiceStatus
 from payments.application.gateway import ChargeRequest
 from payments.domain.models import PaymentAttempt, PaymentStatus, WebhookEvent
-from payments.infrastructure.mock_gateway import MockPaymentGateway
+from payments.connections import CONNECTORS
 from subscriptions.application.services import SubscriptionService
 from subscriptions.domain.models import Subscription, SubscriptionStatus
 
@@ -24,12 +24,9 @@ class IdempotencyConflict(Exception):
     code = "idempotency_conflict"
 
 
-_GATEWAYS = {"mock": MockPaymentGateway()}
-
-
 def get_payment_gateway(provider: str):
     try:
-        return _GATEWAYS[provider]
+        return CONNECTORS[provider]["gateway"]()
     except KeyError as exc:
         raise ValueError(f"Unknown payment provider '{provider}'.") from exc
 
@@ -122,10 +119,10 @@ class PaymentService:
             invoice=invoice,
             amount=invoice.total,
             currency=invoice.currency,
-            provider="mock",
+            provider=subscription.payment_provider,
             provider_idempotency_key=uuid.uuid4().hex,
-            provider_customer_id=customer.provider_customer_id,
-            provider_payment_method_id=customer.provider_payment_method_id,
+            provider_customer_id=customer.provider_customer_id if CONNECTORS[subscription.payment_provider]["customer_tokens"] else "",
+            provider_payment_method_id=customer.provider_payment_method_id if CONNECTORS[subscription.payment_provider]["customer_tokens"] else "",
             status=PaymentStatus.PENDING,
             idempotency_key=idempotency_key,
         )
@@ -138,6 +135,24 @@ class PaymentService:
         payment = PaymentAttempt.objects.get(pk=payment_id)
         if payment.status != PaymentStatus.PENDING or payment.needs_reconciliation:
             return payment
+        subscription = payment.invoice.subscription
+        if subscription.payment_connection_id:
+            from payments.connections import ConnectionUnavailable
+            configured = subscription.payment_connection
+            if configured.organization_id != payment.organization_id or configured.provider != payment.provider:
+                raise ConnectionUnavailable("Payment connection does not match the payment.")
+            configured.credentials()
+        prepare = CONNECTORS[payment.provider]["prepare"]
+        if prepare:
+            operation, request = prepare(payment.pk)
+            gateway = get_payment_gateway(payment.provider)
+            if operation is None:
+                return PaymentAttempt.objects.get(pk=payment_id)
+            result = gateway.charge(request) if operation == "charge" else gateway.status(request)
+            if result is not None:
+                PaymentService.settle(payment, result.success, result.provider_response,
+                                      provider_charge_id=result.provider_charge_id)
+            return PaymentAttempt.objects.get(pk=payment_id)
         request = ChargeRequest(
             payment.amount,
             payment.currency,
@@ -257,6 +272,7 @@ class PaymentService:
             )
             recovered = invoice.first_failed_at is not None or invoice.status in (InvoiceStatus.FAILED, InvoiceStatus.OVERDUE)
             payment_event(payment, subscription, "payment.succeeded", is_recovery=recovered)
+            SubscriptionService._align_first_payment(subscription, invoice)
             InvoiceService.mark_paid(invoice)
             SubscriptionService.reactivate(subscription)
             return
@@ -350,7 +366,7 @@ class PaymentService:
             return
 
         try:
-            payment = PaymentAttempt.objects.get(pk=payment_id)
+            payment = PaymentAttempt.objects.get(pk=payment_id, provider=provider)
         except (PaymentAttempt.DoesNotExist, ValueError, TypeError):
             webhook.processed = True
             webhook.save(update_fields=["processed"])

@@ -18,7 +18,7 @@ class InvoiceService:
     def generate_for_subscription(subscription) -> Invoice | None:
         subscription = Subscription.objects.select_for_update(of=("self",)).select_related("plan").get(pk=subscription.pk)
         # only ACTIVE subscriptions are billed
-        if subscription.status != SubscriptionStatus.ACTIVE:
+        if subscription.status not in (SubscriptionStatus.ACTIVE, SubscriptionStatus.PAYMENT_PENDING):
             return None
         # One invoice per subscription, billing period. get_or_create
         # + db unique constraint make this safe to call more than once for the

@@ -15,10 +15,10 @@ parser.add_argument("--env-file", required=True)
 args = parser.parse_args()
 
 
-def request(path, body=None, headers=None):
+def request(path, body=None, headers=None, method=None):
     data = json.dumps(body).encode() if body is not None else None
     request_headers = {"Content-Type": "application/json", **(headers or {})}
-    req = Request(args.base_url + path, data=data, headers=request_headers, method="POST" if body is not None else "GET")
+    req = Request(args.base_url + path, data=data, headers=request_headers, method=method or ("POST" if body is not None else "GET"))
     try:
         with urlopen(req, timeout=10) as response:
             return response.status, json.load(response)
@@ -34,6 +34,7 @@ human_headers = {"Authorization": f"Token {registered['token']}"}
 _, created = request("/api/v1/organizations/", {"name": "Stage 11 CI"}, human_headers)
 organization_id = created["organization"]["id"]
 project_headers = {**human_headers, "X-Organization-Id": str(organization_id)}
+request("/api/v1/payment-connection/", {"provider": "mock", "test_mode": True}, project_headers, method="PUT")
 _, analytics_key = request("/api/v1/api-keys/", {
     "name": "Stage 11 analytics",
     "scope": "read",
